@@ -2,6 +2,7 @@
  * Secure storage helpers: API keys / secrets live in chrome.storage.local only.
  * Non-secret prefs may stay in sync.
  */
+import { PROVIDER_PRESETS } from "../config/providers.js";
 
 const SECRETS_KEY = "apiSecrets"; // { [apiId]: { apiKey, headers? } }
 const SAVED_APIS_META = "savedApis"; // non-secret metadata in sync
@@ -10,13 +11,12 @@ const SELECTED_PROVIDER = "selectedProvider";
 const MIGRATION_FLAG = "secretsMigratedV1";
 
 const LEGACY_SYNC_KEYS = ["glmConfig", "customConfig", "volcengineConfig"];
-const KEYLESS_PROVIDERS = new Set([
-  "youdao",
-  "microsoft",
-  "google",
-  "transmart",
-  "bilibili",
-]);
+// 免 Key 引擎以 providers.js 为准，这里不另维护一份
+const KEYLESS_PROVIDERS = new Set(
+  Object.values(PROVIDER_PRESETS)
+    .filter((provider) => provider.noApiKeyRequired)
+    .map((provider) => provider.id)
+);
 
 /**
  * Strip secret fields from an API config for sync-safe storage.
@@ -60,9 +60,16 @@ export function mergeApiSecrets(meta, secret = {}) {
   };
 }
 
-function hasSecretFields(obj) {
+/**
+ * 对象里是否残留任何密钥字段。
+ * appSecret / secret 是有道智云、部分自定义厂商的旧字段名，历史上漏判会让
+ * 仅含这些字段的配置永远留在 sync。
+ * @param {object} obj
+ * @returns {boolean}
+ */
+export function hasSecretFields(obj) {
   if (!obj || typeof obj !== "object") return false;
-  if (obj.apiKey || obj.key) return true;
+  if (obj.apiKey || obj.key || obj.appSecret || obj.secret) return true;
   if (obj.headers && typeof obj.headers === "object" && Object.keys(obj.headers).length) {
     return true;
   }
@@ -108,7 +115,9 @@ export function planSecretsMigration(input = {}) {
     const id = ensureId(api);
     const withId = { ...api, id };
     const { meta, secret } = splitApiSecrets(withId);
-    if (secret.apiKey || secret.headers) {
+    // 只要 split 出了任意密钥字段（apiKey / appSecret / headers…）就迁入 local，
+    // 否则旧配置里只有 appSecret 时会永远留在 sync。
+    if (Object.keys(secret).length) {
       secrets[id] = { ...(secrets[id] || {}), ...secret };
       didMigrateSecrets = true;
     }
@@ -145,7 +154,9 @@ export function planSecretsMigration(input = {}) {
       name: cfg.name || providerGuess,
     };
     const { meta, secret } = splitApiSecrets(withId);
-    if (secret.apiKey || secret.headers) {
+    // 只要 split 出了任意密钥字段（apiKey / appSecret / headers…）就迁入 local，
+    // 否则旧配置里只有 appSecret 时会永远留在 sync。
+    if (Object.keys(secret).length) {
       secrets[id] = { ...(secrets[id] || {}), ...secret };
       didMigrateSecrets = true;
     }
@@ -345,30 +356,21 @@ export async function getSelectedApiConfig() {
       config: { provider: selectedProvider, model: saved?.model },
     };
   }
-  if (selectedProvider && savedApis.length) {
+  if (selectedProvider) {
     const byProvider = savedApis.find((a) => a.provider === selectedProvider);
     if (byProvider) return { provider: byProvider.provider, config: byProvider };
+    // 选中的引擎需要 Key 但没有已存配置：明确返回 config: null 由调用方提示，
+    // 不再静默改用到 savedApis[0] 的另一个引擎（会造成 Key 串台与译文来源误导）。
+    return { provider: selectedProvider, config: null };
   }
+  // 未选择引擎（旧版本数据或首次安装）：保持原有回退顺序
   if (savedApis[0]) {
     return { provider: savedApis[0].provider || "custom", config: savedApis[0] };
   }
   return {
-    provider: selectedProvider || "microsoft",
+    provider: "microsoft",
     config: null,
   };
-}
-
-/**
- * Resolve URL that may need optional host permission for the active config.
- * @param {{ provider: string, config: object|null }} api
- * @returns {string|null}
- */
-export function resolveConfigUrl(api) {
-  if (!api) return null;
-  if (KEYLESS_PROVIDERS.has(api.provider)) return null;
-  const cfg = api.config;
-  if (!cfg) return null;
-  return cfg.url || cfg.apiUrl || null;
 }
 
 export { SECRETS_KEY, MIGRATION_FLAG, LEGACY_SYNC_KEYS };

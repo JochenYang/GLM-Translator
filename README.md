@@ -5,45 +5,49 @@
 ![GLM Translator Logo](public/icons/icon128.png)
 
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-1.3.0-brightgreen.svg)]()
+[![Version](https://img.shields.io/badge/version-1.8.0-brightgreen.svg)]()
 [![Chrome Extension](https://img.shields.io/badge/Chrome-Extension-blue.svg?logo=google-chrome)]()
 [![AI Powered](https://img.shields.io/badge/AI-Powered-orange.svg)]()
 [![Vue.js](https://img.shields.io/badge/Vue.js-3.x-4FC08D.svg?logo=vue.js)](https://vuejs.org/)
-[![Vite](https://img.shields.io/badge/Vite-4.x-646CFF.svg?logo=vite)](https://vitejs.dev/)
+[![Vite](https://img.shields.io/badge/Vite-6.x-646CFF.svg?logo=vite)](https://vitejs.dev/)
 
 </div>
 
 ## 📝 项目介绍
 
-GLM Translator 是一款**商业级**的浏览器划词翻译扩展，支持多种语言互译，集成了**6家主流 AI 翻译服务**，包括智谱 GLM、火山引擎、硅基流动、腾讯混元、阿里通义、DeepSeek 等，采用**多策略智能敏感内容处理**技术，让您在浏览网页时获得高质量、无障碍的翻译体验。
+GLM Translator 是一款浏览器划词翻译扩展，支持多种语言互译。内置 5 个免 Key 翻译引擎（微软、谷歌、腾讯交互翻译、有道、哔哩哔哩），并集成 6 家 AI 翻译服务（智谱 GLM、火山引擎、硅基流动、腾讯混元、阿里通义、DeepSeek）与自定义 OpenAI 兼容接口，可在弹窗中随时切换引擎和模型。
 
 ## ✨ 功能特点
 
-### 翻译服务（2025年最新模型）
+### 免 Key 翻译引擎
 
-- **智谱 GLM** - 支持最新 GLM-4.5/4.6 系列模型（GLM-4.5-Flash、GLM-4.5-Air 等）
-- **火山引擎** - 字节跳动豆包模型，2025年最新模型支持
-- **硅基流动** - 提供 Qwen3-8B、GLM-Z1-9B 等开源模型
-- **腾讯混元** - 支持 Hunyuan-MT-7B 翻译专用模型
-- **阿里通义** - 通义千问系列，包括 Qwen-MT 系列翻译模型
-- **DeepSeek** - 支持 DeepSeek-Chat、DeepSeek-Reasoner 等模型
-- **自定义 API** - 支持配置其他兼容 OpenAI 格式的翻译服务
+- **微软免费翻译** - 基于微软 Edge 翻译接口，无需 API Key
+- **谷歌免费翻译** - 基于 Google 翻译接口，无需 API Key
+- **腾讯交互翻译** - 腾讯 TranSmart 引擎，国内服务器直连
+- **有道免费翻译** - 基于有道词典网页接口，适合中英短语；长句与日文质量有限
+- **哔哩哔哩翻译** - Index-Translate 系列模型，同时负责图片翻译
+
+> 免 Key 引擎使用公开接口，没有官方可用性承诺，可能限流或随时失效。
+
+### AI 翻译服务
+
+- **智谱 GLM**、**火山引擎**（豆包）、**硅基流动**、**腾讯混元**、**阿里通义**（Qwen-MT 等）、**DeepSeek**
+- **自定义 API** - 支持任意兼容 OpenAI Chat Completions 格式的服务
+- 各厂商可用模型以设置页的模型下拉为准，默认已选中推荐模型
 
 ### 核心功能
 
-- **划词翻译** - 支持选中文本后立即翻译或显示图标
-- **右键菜单** - 通过右键菜单快捷翻译选中文本
-- **快捷键支持** - 内置 Alt+T / Alt+G，便捷操作翻译功能
-- **微软免费翻译** - 基于 Edge 同款接口，无需 API Key（非官方，可能限流）
-- **智能语言检测** - 源语言「自动」时本地检测语种，微软返回结果优先展示
-- **划词结果窗** - 原文/译文对照、语种切换、进度、Esc 关闭、拖拽
-- **语音朗读** - 浏览器 Web Speech + 中文在线自然音兜底；设置页可中英文试听
+- **划词翻译** - 支持选中文本后立即翻译或显示图标；结果窗支持原文/译文对照、语言切换、进度与 Esc 关闭
+- **右键菜单** - 右键快捷翻译选中文本
+- **快捷键** - `<kbd>Alt+T</kbd>` 打开翻译工具，`<kbd>Alt+G</kbd>` 翻译选中文本
+- **图片翻译** - 在弹窗中选择、粘贴或拖入图片，识别文字后翻译，译文流式返回；该通道固定由哔哩哔哩翻译提供，不受引擎选择影响
+- **弹窗引擎切换** - 在翻译弹窗直接切换引擎与模型，无需进入设置页
+- **智能语言检测** - 源语言为「自动」时本地检测语种并显示
 - **多语言支持** - 支持 20+ 种语言互译
-- **高度可配置** - 多服务商、自定义 OpenAI 兼容 API、连接测试
-- **📋 多配置管理** - 多套服务商配置切换；API Key 仅存本机 local，不进 sync
-- **翻译历史** - 本机保存，可在设置中查看/清空
+- **多配置管理** - 多套服务商配置切换；API Key 仅存本机 local，不写入 sync
+- **翻译历史** - 仅保存在本机，可在设置中查看与清空
 - **划词黑名单** - 可按域名禁用划词翻译
-- **错误处理** - 完善的错误提示和配置验证机制
+- **连接测试** - 保存前验证服务商地址与密钥
 
 ## 🔧 安装方法
 
@@ -86,9 +90,10 @@ npm run build
 ### 基本使用
 
 1. **划词翻译**：选中网页上的文本，根据设置会自动翻译或显示翻译图标
-2. **右键菜单**：选中文本后，右键点击并选择"使用 GLM Translator 翻译"
-3. **弹出窗口**：点击浏览器工具栏中的扩展图标，打开翻译弹窗
-4. **快捷键使用**：
+2. **右键菜单**：选中文本后，右键点击并选择"翻译选中的文本"
+3. **弹出窗口**：点击浏览器工具栏中的扩展图标，打开翻译弹窗；可在弹窗内切换引擎与模型
+4. **图片翻译**：在弹窗中点击「选择图片」、粘贴或拖入图片，识别文字后翻译（固定使用哔哩哔哩翻译，译文流式显示）
+5. **快捷键使用**：
    - **Alt+T** - 打开翻译工具
    - **Alt+G** - 翻译选中的文本
 
@@ -96,49 +101,49 @@ npm run build
 
 1. 点击扩展弹窗右上角的设置图标或右键点击扩展图标选择"选项"
 2. 在设置页面中可以配置：
-   - 翻译服务提供商（微软免费 / 智谱 GLM / 火山 / 硅基 / 混元 / 通义 / DeepSeek / 自定义）
-   - API 密钥和模型配置（Key 仅保存在本机）
+   - 翻译服务提供商（5 个免 Key 引擎 / 6 家 AI 服务商 / 自定义 OpenAI 兼容接口）
+   - API 密钥、模型与自定义地址（Key 仅保存在本机）
    - 默认源语言和目标语言
+   - 翻译风格（忠实 / 口语化，仅影响 AI 引擎，默认忠实）
+   - 是否保存翻译历史（历史只保存在本机）
    - 划词触发方式、最短选中长度、域名黑名单
-   - **语音朗读预览**（中英文试听）
    - 翻译历史查看与清空
 3. 快捷键可在浏览器的扩展管理页面（`chrome://extensions/shortcuts` 或 Edge 对应页面）中查看或修改
 
 ### 翻译服务配置
 
+各 AI 服务商都只需填写 API Key，模型在设置页的下拉中选择，默认已选中推荐模型。
+
 #### 智谱 GLM
 - 访问 [智谱AI开放平台](https://open.bigmodel.cn/) 获取 API Key
-- 推荐模型：`glm-4.5-flash`（最新快速）、`glm-4.5-plus`（最高质量）、`glm-4v`（多模态）
 
 #### 火山引擎
-- 访问 [火山引擎控制台](https://console.volcengine.com/ark) 创建推理接入点
-- 需要填入推理接入点 URL 和对应的模型名称（需注意模型名称后面可能带有日期）
-- 支持豆包等模型
+- 访问 [火山方舟控制台](https://console.volcengine.com/ark) 创建 API Key
+- 在本扩展的模型下拉里直接选模型即可，无需创建推理接入点
 
 #### 硅基流动
 - 访问 [硅基流动平台](https://siliconflow.cn/) 获取 API Key
-- 推荐模型：`Qwen/Qwen2.5-14B-Instruct`（默认）、`Qwen/Qwen2.5-32B-Instruct`、`meta-llama/Llama-3.1-70B-Instruct`
 
 #### 腾讯混元
-- 访问 [腾讯云控制台](https://console.cloud.tencent.com/hunyuan) 获取 API Key
-- 推荐模型：`hunyuan-lite`（免费）、`hunyuan-turbo`（高速）、`hunyuan-functioncall`（函数调用）
+- 开通腾讯云 [TokenHub](https://cloud.tencent.com/document/product/1823/132252) 并创建 API Key（原混元平台已停止新购）
 
 #### 阿里通义
 - 访问 [阿里云百炼平台](https://bailian.console.aliyun.com/) 获取 API Key
-- 推荐模型：`qwen-mt-flash`（翻译快速）、`qwen-mt-turbo`（翻译高速）、`qwen-mt-plus`（翻译高质量）
 
 #### DeepSeek
 - 访问 [DeepSeek 平台](https://platform.deepseek.com/) 获取 API Key
-- 推荐模型：`deepseek-reasoner`（推荐）、`deepseek-chat`（对话）、`deepseek-coder`（代码专用）
+
+#### 自定义 API
+- 填写兼容 OpenAI Chat Completions 的接口地址、API Key 与模型名称；非本机的普通 HTTP 地址会明文传输密钥，建议使用 HTTPS
 
 ## 🔨 技术架构
 
 - **前端框架**：Vue.js 3.x
-- **构建工具**：Vite 5.x
+- **构建工具**：Vite 6.x
 - **UI 框架**：Tailwind CSS 3.x
 - **浏览器扩展**：Chrome Extension Manifest V3
 - **打包插件**：@crxjs/vite-plugin
-- **测试**：Node.js 内置 test runner（`pnpm test`）
+- **测试**：Node.js 内置 test runner（`npm test`）
 
 ## 👥 贡献指南
 
@@ -156,8 +161,7 @@ npm run build
 
 ## 🗓️ 未来计划
 - [x] 翻译历史记录
-- [x] 文本朗读（TTS）与设置页预览
-- [ ] 朗读音色手动选择 / 语速调节持久化
+- [x] 图片翻译
 - [ ] 优化翻译结果展示动画
 - [ ] 添加翻译质量评估
 - [ ] 支持批量文本翻译
@@ -173,13 +177,9 @@ npm run build
 
 ## 🙏 致谢
 
-感谢以下 AI 服务提供商的支持：
-- 智谱AI（GLM-4.5/4.6系列）
-- 字节跳动（火山引擎/豆包）
-- 硅基流动（开源模型托管）
-- 腾讯云（混元系列）
-- 阿里云（通义千问系列）
-- DeepSeek（推理增强模型）
+感谢以下服务提供商：
+- 智谱AI、字节跳动（火山引擎/豆包）、硅基流动、腾讯（混元/交互翻译）、阿里云（通义千问）、DeepSeek
+- 哔哩哔哩（Index-Translate）、谷歌翻译、微软翻译、有道翻译
 
 ---
 

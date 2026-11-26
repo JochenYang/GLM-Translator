@@ -165,7 +165,12 @@ describe("microsoftTranslate retry & cache", () => {
     };
 
     await assert.rejects(
-      translate("always 429", "auto", "zh", { fetchImpl, rateLimitRetries: 1 }),
+      translate("always 429", "auto", "zh", {
+        fetchImpl,
+        rateLimitRetries: 1,
+        // 单独验证重试耗尽后的报错，避免备用通道请求混进来
+        enableBingFallback: false,
+      }),
       /HTTP 429/
     );
     assert.equal(calls, 2);
@@ -240,5 +245,57 @@ describe("microsoftTranslate retry & cache", () => {
     });
     assert.equal(res.translatedText, "你好，Bing");
     assert.equal(res.via, "microsoft-bing");
+  });
+
+  it("falls back to Bing route when 429 retries are exhausted", async () => {
+    __test__.resetBingTokenCache();
+    const calls = [];
+    const html =
+      'var params_AbusePreventionHelper = [123,"token123",3600000];\nIG:"AABB"\ndata-iid="inst.1"';
+    const fetchImpl = async (url) => {
+      calls.push(url);
+      if (url.includes("edge.microsoft.com")) {
+        return jsonResponse(429, "rate limited", { "retry-after": "0" });
+      }
+      if (url.includes("/translator")) {
+        return jsonResponse(200, html);
+      }
+      if (url.includes("/ttranslatev3")) {
+        return jsonResponse(200, [{ translations: [{ text: "你好，Bing 429" }] }]);
+      }
+      return jsonResponse(500, "unknown");
+    };
+
+    const res = await translate("hello bing 429 fallback", "auto", "zh", {
+      fetchImpl,
+      rateLimitRetries: 0,
+    });
+
+    assert.equal(res.via, "microsoft-bing");
+    assert.equal(res.translatedText, "你好，Bing 429");
+    assert.equal(
+      calls.filter((u) => String(u).includes("edge.microsoft.com")).length,
+      1
+    );
+  });
+
+  it("does not fall back to Bing on 403", async () => {
+    __test__.resetBingTokenCache();
+    const calls = [];
+    const fetchImpl = async (url) => {
+      calls.push(url);
+      return jsonResponse(403, "forbidden");
+    };
+
+    await assert.rejects(
+      translate("forbidden case", "auto", "zh", {
+        fetchImpl,
+        rateLimitRetries: 0,
+      }),
+      /HTTP 403/
+    );
+    // 403 只打 Edge 端点，不应尝试 Bing 备用通道
+    assert.equal(calls.length, 1);
+    assert.ok(calls.every((u) => String(u).includes("edge.microsoft.com")));
   });
 });

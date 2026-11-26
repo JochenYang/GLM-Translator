@@ -1,19 +1,38 @@
 /**
- * 后台 Service Worker：统一处理翻译请求、右键菜单与 TTS 音频代理。
+ * 后台 Service Worker：统一处理翻译请求（按发起方隔离取消）与右键菜单。
  */
 import {
   translateTextChunked,
   translateImage,
   addTranslationHistory,
-  cancelActiveTranslation,
 } from "../services/translator.js";
-import {
-  migrateSecretsFromSync,
-  getSelectedApiConfig,
-  resolveConfigUrl,
-} from "../utils/secureStorage.js";
-import { originPatternFromUrl, isKnownProviderUrl } from "../utils/providerOrigins.js";
-import { PROVIDER_PRESETS } from "../config/providers.js";
+import { migrateSecretsFromSync } from "../utils/secureStorage.js";
+import { normalizeGeneralSettings } from "../utils/generalSettings.js";
+
+// 按发起方隔离取消：同一 owner 的新请求会中止它自己的上一个请求，
+// 不同标签页 / popup 之间互不影响。
+const translationControllers = new Map();
+
+// 右键菜单的 onClicked 监听器只能注册一次，否则每进 onInstalled 都会叠加
+let contextMenuListenerRegistered = false;
+
+function ownerKeyFor(sender) {
+  if (sender?.tab?.id == null) return "popup";
+  // 开启 all_frames 后，同一标签页的每个 frame 都有自己的划词弹窗，
+  // 取消也要按 frame 隔离，否则 B frame 发起翻译会打断 A frame 进行中的请求。
+  return typeof sender.frameId === "number"
+    ? `tab:${sender.tab.id}:${sender.frameId}`
+    : `tab:${sender.tab.id}`;
+}
+
+async function loadGeneralSettings() {
+  try {
+    const result = await chrome.storage.sync.get("general");
+    return normalizeGeneralSettings(result?.general || {});
+  } catch {
+    return normalizeGeneralSettings();
+  }
+}
 
 // Initialize
 function init() {
@@ -36,18 +55,25 @@ function setupContextMenu() {
       });
     });
 
+    if (contextMenuListenerRegistered) return;
+    contextMenuListenerRegistered = true;
+
     chrome.contextMenus.onClicked.addListener((info, tab) => {
-      if (info.menuItemId === "translate-selection" && tab && tab.id) {
-        chrome.tabs.sendMessage(
-          tab.id,
-          { action: "contextMenuTranslate" },
-          () => {
-            if (chrome.runtime.lastError) {
-              console.error("发送消息失败:", chrome.runtime.lastError);
-            }
-          }
-        );
-      }
+      if (info.menuItemId !== "translate-selection" || !tab?.id) return;
+      // info.selectionText 能覆盖输入框/textarea 里的选区；frameId 用来定向到
+      // 发起选区的那个 iframe（content script 已开启 all_frames）
+      const message = {
+        action: "contextMenuTranslate",
+        text: info.selectionText || "",
+        frameId: info.frameId,
+      };
+      const options =
+        typeof info.frameId === "number" ? { frameId: info.frameId } : {};
+      chrome.tabs.sendMessage(tab.id, message, options, () => {
+        if (chrome.runtime.lastError) {
+          console.error("发送消息失败:", chrome.runtime.lastError);
+        }
+      });
     });
   } catch (error) {
     console.error("创建右键菜单出错:", error);
@@ -74,103 +100,55 @@ function setupMessageListeners() {
       return true;
     }
     if (request.action === "translateImage") {
-      handleTranslateImageRequest(request, sendResponse);
+      handleTranslateImageRequest(request, sender, sendResponse);
       return true;
     }
     if (request.action === "cancelTranslate") {
-      cancelActiveTranslation();
+      // 只取消发起方自己的请求，避免一个标签页关闭弹窗把别的页面翻译打断
+      const ownerKey = ownerKeyFor(sender);
+      const controller = translationControllers.get(ownerKey);
+      if (controller) {
+        controller.abort();
+        translationControllers.delete(ownerKey);
+      }
       sendResponse({ ok: true });
       return false;
     }
-    if (request.action === "ensureHostPermission") {
-      ensureHostPermission(request.url)
-        .then((granted) => sendResponse({ granted }))
-        .catch((e) => sendResponse({ granted: false, error: e.message }));
-      return true;
-    }
-    // 在线 TTS 音频代理（避免页面 CSP/CORS 拦截）
-    if (request.action === "fetchTtsAudio" && request.url) {
-      fetchTtsAudioDataUrl(request.url)
-        .then((dataUrl) => sendResponse({ dataUrl }))
-        .catch((e) => sendResponse({ error: e.message || String(e) }));
-      return true;
-    }
+    // 可选域名权限只在设置页保存时申请：申请权限需要用户手势，
+    // Service Worker 里没有手势，在这里申请只会失败。
     return false;
   });
 }
 
-/**
- * 拉取短文本 TTS 音频，转为 data URL 供内容脚本播放。
- * @param {string} url
- * @returns {Promise<string>}
- */
-async function fetchTtsAudioDataUrl(url) {
-  // 仅允许已知免费 TTS 域名
-  let parsed;
-  try {
-    parsed = new URL(url);
-  } catch {
-    throw new Error("无效的 TTS URL");
-  }
-  const host = parsed.hostname;
-  const allowed =
-    host === "translate.google.com" ||
-    host.endsWith(".google.com") ||
-    host === "translate.googleapis.com" ||
-    host === "dict.youdao.com" ||
-    host.endsWith(".youdao.com");
-  if (!allowed || parsed.protocol !== "https:") {
-    throw new Error("TTS 域名未授权");
-  }
-
-  const res = await fetch(url, {
-    method: "GET",
-    cache: "no-store",
-    credentials: "omit",
-  });
-  if (!res.ok) {
-    throw new Error(`TTS HTTP ${res.status}`);
-  }
-  const buf = await res.arrayBuffer();
-  if (!buf || buf.byteLength < 32) {
-    throw new Error("TTS 音频为空");
-  }
-  // 转 base64 data URL
-  const bytes = new Uint8Array(buf);
-  let binary = "";
-  for (let i = 0; i < bytes.length; i++) {
-    binary += String.fromCharCode(bytes[i]);
-  }
-  const b64 = btoa(binary);
-  const ctype = res.headers.get("content-type") || "audio/mpeg";
-  return `data:${ctype};base64,${b64}`;
+/** 为发起方登记新的控制器：同一发起方的新请求取代旧请求，不同发起方互不相干。 */
+function registerController(ownerKey) {
+  const controller = new AbortController();
+  const previous = translationControllers.get(ownerKey);
+  if (previous) previous.abort();
+  translationControllers.set(ownerKey, controller);
+  return controller;
 }
 
-async function ensureHostPermission(url) {
-  if (!url || isKnownProviderUrl(url)) return true;
-  const pattern = originPatternFromUrl(url);
-  if (!pattern) return false;
-  if (!chrome.permissions?.request) {
-    // Fallback: assume build includes optional_host_permissions request from options page
-    return true;
-  }
-  const already = await chrome.permissions.contains({ origins: [pattern] });
-  if (already) return true;
-  return chrome.permissions.request({ origins: [pattern] });
-}
+async function handleTranslateImageRequest(request, sender, sendResponse) {
+  // 与文本翻译一样按发起方登记：popup 取消时能真正中止图片请求，
+  // 而不是只在界面上丢弃结果。
+  const ownerKey = ownerKeyFor(sender);
+  const controller = registerController(ownerKey);
 
-async function handleTranslateImageRequest(request, sendResponse) {
   try {
     const result = await translateImage(
       request.image,
       request.sourceLang || "auto",
       request.targetLang || "zh",
       {
+        signal: controller.signal,
         onChunk: (text) => {
           try {
             chrome.runtime.sendMessage({
               action: "translateImageChunk",
               text,
+              // 原样回传 popup 的请求 id：popup 只接受当前这次图片翻译的分块
+              requestId: request.requestId,
             }).catch(() => {});
           } catch (_) {
             /* popup 已关闭 */
@@ -179,12 +157,15 @@ async function handleTranslateImageRequest(request, sendResponse) {
       }
     );
     try {
-      await addTranslationHistory({
-        originalText: "[image]",
-        translatedText: result.translatedText,
-        from: result.from || request.sourceLang,
-        to: result.to || request.targetLang,
-      });
+      const general = await loadGeneralSettings();
+      if (general.enableHistory !== false) {
+        await addTranslationHistory({
+          originalText: "[image]",
+          translatedText: result.translatedText,
+          from: result.from || request.sourceLang,
+          to: result.to || request.targetLang,
+        });
+      }
     } catch (e) {
       console.warn("保存历史记录失败:", e);
     }
@@ -192,28 +173,48 @@ async function handleTranslateImageRequest(request, sendResponse) {
   } catch (error) {
     console.error("图片翻译出错:", error);
     sendResponse({ error: error.message || "图片翻译失败" });
+  } finally {
+    if (translationControllers.get(ownerKey) === controller) {
+      translationControllers.delete(ownerKey);
+    }
   }
 }
 
 async function handleTranslateRequest(request, sender, sendResponse) {
   const tabId = sender?.tab?.id;
+  const ownerKey = ownerKeyFor(sender);
+  // 同一发起方的新请求取代旧请求；不同 owner 的控制器互不相干
+  const controller = registerController(ownerKey);
+
   const onProgress = (current, total) => {
-    if (tabId == null) return;
-    try {
-      chrome.tabs.sendMessage(tabId, {
-        action: "translateProgress",
-        current,
-        total,
-      });
-    } catch (_) {
-      /* popup closed */
+    if (tabId != null) {
+      try {
+        // 只把进度发回发起翻译的那一帧，避免 all_frames 下每个 iframe 都收到
+        const frameOptions =
+          typeof sender?.frameId === "number" ? { frameId: sender.frameId } : {};
+        chrome.tabs
+          .sendMessage(
+            tabId,
+            {
+              action: "translateProgress",
+              current,
+              total,
+              requestId: request.requestId,
+            },
+            frameOptions
+          )
+          .catch(() => {});
+      } catch (_) {
+        /* popup closed */
+      }
     }
-    // Also broadcast for extension pages (popup has no tab)
+    // popup 没有标签页 id，靠这条广播拿分段进度；带上请求 id 供 popup 过滤
     try {
       chrome.runtime.sendMessage({
         action: "translateProgress",
         current,
         total,
+        requestId: request.requestId,
       }).catch(() => {});
     } catch (_) {
       /* ignore */
@@ -221,36 +222,17 @@ async function handleTranslateRequest(request, sender, sendResponse) {
   };
 
   try {
-    // 仅自定义 / 非预置域名才申请 optional 权限（有道等预置域已在 manifest）
-    try {
-      let urlToEnsure = request.customUrl || null;
-      if (!urlToEnsure) {
-        const selected = await getSelectedApiConfig();
-        if (
-          selected?.provider &&
-          selected.provider !== "custom" &&
-          selected.provider !== "youdao"
-        ) {
-          // 预置 AI 厂商域名已声明，无需再 request
-        } else if (selected?.provider === "custom") {
-          urlToEnsure =
-            resolveConfigUrl(selected) ||
-            selected?.config?.url ||
-            null;
-        }
-      }
-      if (urlToEnsure) {
-        await ensureHostPermission(urlToEnsure);
-      }
-    } catch (e) {
-      console.warn("ensure host permission:", e);
-    }
+    // 自定义域名的可选权限在设置页保存时申请；Service Worker 没有用户手势，
+    // 在这里申请只会失败，所以不再处理。
+    // 翻译风格与历史开关都来自 general 设置
+    const general = await loadGeneralSettings();
 
     const result = await translateTextChunked(
       request.text,
       request.sourceLang || "auto",
       request.targetLang,
-      onProgress
+      onProgress,
+      { signal: controller.signal, style: general.translationStyle }
     );
 
     const payload =
@@ -258,22 +240,29 @@ async function handleTranslateRequest(request, sender, sendResponse) {
         ? { translatedText: result, originalText: request.text }
         : result;
 
-    try {
-      await addTranslationHistory({
-        originalText: payload.originalText || request.text,
-        translatedText: payload.translatedText,
-        from: payload.from || request.sourceLang,
-        to: payload.to || request.targetLang,
-        detectedLanguage: payload.detectedLanguage,
-      });
-    } catch (e) {
-      console.warn("保存历史记录失败:", e);
+    if (general.enableHistory !== false) {
+      try {
+        await addTranslationHistory({
+          originalText: payload.originalText || request.text,
+          translatedText: payload.translatedText,
+          from: payload.from || request.sourceLang,
+          to: payload.to || request.targetLang,
+          detectedLanguage: payload.detectedLanguage,
+        });
+      } catch (e) {
+        console.warn("保存历史记录失败:", e);
+      }
     }
 
     sendResponse(payload);
   } catch (error) {
     console.error("翻译出错:", error);
     sendResponse({ error: error.message || "翻译请求失败" });
+  } finally {
+    // 只清理自己注册的控制器，避免把后来者的控制器删掉
+    if (translationControllers.get(ownerKey) === controller) {
+      translationControllers.delete(ownerKey);
+    }
   }
 }
 

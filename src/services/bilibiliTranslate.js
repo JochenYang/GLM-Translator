@@ -146,7 +146,13 @@ export function parseBilibiliResponse(json) {
     const msg = json.error.message || json.error.code || "请求失败";
     throw new Error(`哔哩哔哩翻译错误: ${String(msg).slice(0, 200)}`);
   }
-  const content = json?.choices?.[0]?.message?.content;
+  const choice = json?.choices?.[0];
+  // finish_reason=length 表示模型撞到 max_tokens 被截断：内容看似完整但少了尾部，
+  // 必须显式报错，不能把截断文本当成功结果返回。
+  if (choice?.finish_reason === "length") {
+    throw new Error("哔哩哔哩翻译结果被截断（达到输出长度上限），请分段翻译");
+  }
+  const content = choice?.message?.content;
   if (typeof content !== "string") {
     throw new Error("哔哩哔哩翻译响应格式异常");
   }
@@ -296,7 +302,7 @@ export async function translate(text, from = "auto", to = "zh", options = {}) {
 
 /**
  * 图片里的文字翻译。content 是文本段加 image_url，返回仍是纯文本。
- * @param {string} dataUrl data:image/... 或 http(s) 图片地址
+ * @param {string} dataUrl data:image/...，由 popup 在本机压缩生成
  */
 export async function translateImage(dataUrl, from = "auto", to = "zh", options = {}) {
   const {
@@ -309,7 +315,9 @@ export async function translateImage(dataUrl, from = "auto", to = "zh", options 
   throwIfAborted(signal);
   if (!fetchImpl) throw new Error("当前环境不支持网络请求");
   const url = dataUrl == null ? "" : String(dataUrl).trim();
-  if (!url.startsWith("data:image/") && !url.startsWith("http://") && !url.startsWith("https://")) {
+  // 只接受本机生成的 data URL：popup 只会产生这种地址，
+  // 放行外部链接会让接口替我们抓取任意图片
+  if (!url.startsWith("data:image/")) {
     throw new Error("图片格式无法识别");
   }
   if (url.length > MAX_IMAGE_URL_LEN) {
@@ -358,6 +366,9 @@ export async function translateImage(dataUrl, from = "auto", to = "zh", options 
     const decoder = new TextDecoder();
     let pending = "";
     let full = "";
+    // 流式分支只拼 delta.content：SSE 的 finish_reason 出现在最后一个 chunk 的
+    // choices[i].finish_reason 上，而 takeSseDeltas 只取 delta，拿不到可靠信号；
+    // 改成 full.length >= max_tokens 猜测会误伤正常长译文，故这里暂不做截断判断。
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;

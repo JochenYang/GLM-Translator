@@ -225,6 +225,28 @@ describe("youdaoTranslate dispatch (mocked fetch)", () => {
     await assert.rejects(() => translate("   ", "en", "zh"), /不能为空/);
   });
 
+  it("rejects overlong text instead of silently truncating", async () => {
+    let called = 0;
+    fetchMock.mock.mockImplementation(async () => {
+      called += 1;
+      return jsonResponse(200, { ec: { web_trans: ["你好"] } });
+    });
+    await assert.rejects(
+      translate("a".repeat(__test__.MAX_TEXT_LEN + 1), "en", "zh"),
+      /有道翻译长度上限（5000 字符）/
+    );
+    assert.equal(called, 0, "超限必须在发请求前失败");
+  });
+
+  it("accepts text exactly at the length limit", async () => {
+    fetchMock.mock.mockImplementation(async (url) => {
+      assert.match(String(url), /jsonapi_s/);
+      return jsonResponse(200, { ec: { web_trans: ["你好"] } });
+    });
+    const r = await translate("a".repeat(__test__.MAX_TEXT_LEN), "en", "zh");
+    assert.equal(r.translatedText, "你好");
+  });
+
   it("aborts when signal is already aborted", async () => {
     const ac = new AbortController();
     ac.abort();

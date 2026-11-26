@@ -7,6 +7,7 @@ import { resolveSourceLanguage } from "../utils/detectLanguage.js";
 import { isDomainBlacklisted } from "../utils/domainBlacklist.js";
 import { normalizeGeneralSettings } from "../utils/generalSettings.js";
 import { allLanguages } from "../common/languages.js";
+import { t, getLanguageDisplayName, initLanguage } from "../utils/i18n.js";
 import {
   classifyMessagingError,
   MESSAGING_ERROR_KIND,
@@ -18,6 +19,12 @@ let currentTargetLang = "zh";
 let currentOriginalText = "";
 let activeTranslateToken = 0;
 let popupCleanupFns = [];
+// 弹窗内语言只在首次打开时读设置默认值，之后跟随用户的弹窗选择
+let langPrefsLoaded = false;
+// 当前弹窗是否存在还没结束的翻译请求（决定关闭时是否需要发取消）
+let hasPendingTranslation = false;
+// 最近一次检测到的源语言，供 auto 源语言下的交换按钮使用
+let lastDetectedLang = null;
 
 async function sendMessageWithRetry(message, maxRetries = 3) {
   let lastError;
@@ -29,17 +36,13 @@ async function sendMessageWithRetry(message, maxRetries = 3) {
       const kind = classifyMessagingError(error);
       // 上下文失效、后台脚本加载失败：重试永远不会成功，直接给恢复动作
       if (kind === MESSAGING_ERROR_KIND.CONTEXT_INVALIDATED) {
-        throw new Error("扩展上下文已失效，请刷新页面后重试");
+        throw new Error(t("error.contextInvalidated"));
       }
       if (kind === MESSAGING_ERROR_KIND.SCRIPT_LOAD_FAILED) {
-        throw new Error(
-          "扩展后台脚本加载失败，请在 chrome://extensions 重新加载扩展后重试"
-        );
+        throw new Error(t("error.workerLoadFailed"));
       }
       if (kind === MESSAGING_ERROR_KIND.WORKER_UNAVAILABLE) {
-        throw new Error(
-          "扩展后台服务未启动，请在 chrome://extensions 重新加载扩展后重试"
-        );
+        throw new Error(t("error.workerUnavailable"));
       }
       if (kind !== MESSAGING_ERROR_KIND.RETRYABLE) throw error;
       if (attempt < maxRetries - 1) {
@@ -50,7 +53,9 @@ async function sendMessageWithRetry(message, maxRetries = 3) {
   }
   // 重试耗尽时保留原始错误，否则只剩一句看不出原因的笼统文案
   throw new Error(
-    `翻译服务暂未就绪（${lastError?.message || "未知错误"}），请稍后重试或刷新页面`
+    t("error.serviceNotReady", {
+      message: lastError?.message || t("error.unknown"),
+    })
   );
 }
 
@@ -64,8 +69,63 @@ async function loadGeneral() {
   }
 }
 
-function init() {
+/**
+ * 密码、支付凭据、验证码类输入：选中内容不能被翻译，否则会发往翻译服务商。
+ * 密码框的选中值本身不可见，用户很容易在不知情的情况下把它发出去。
+ */
+function isSensitiveInput(el) {
+  const type = String(el.type || "").toLowerCase();
+  if (type === "password") return true;
+  const autocomplete = String(el.autocomplete || "").toLowerCase();
+  return /password|cc-|otp|one-time-code|webauthn/.test(autocomplete);
+}
+
+/**
+ * 读取 input / textarea 内的选区（window.getSelection 读不到这类选区）。
+ * @returns {{text: string, rect: DOMRect}|null}
+ */
+function readInputSelection() {
+  const el = document.activeElement;
+  if (!el) return null;
+  const tag = el.tagName;
+  if (tag !== "INPUT" && tag !== "TEXTAREA") return null;
+  if (isSensitiveInput(el)) return null;
+  const start = el.selectionStart;
+  const end = el.selectionEnd;
+  // 非文本类型 input 的 selectionStart 为 null
+  if (typeof start !== "number" || typeof end !== "number" || end <= start) {
+    return null;
+  }
+  const text = String(el.value || "").slice(start, end).trim();
+  if (!text) return null;
+  return { text, rect: el.getBoundingClientRect() };
+}
+
+/**
+ * 优先 DOM 选区，其次输入框选区。
+ * @returns {{text: string, rect: DOMRect|null}|null}
+ */
+function readCurrentSelection() {
+  // 焦点在密码等敏感输入上时整体不采信：浏览器会把输入框内的选区以掩码圆点的形式
+  // 暴露在 window.getSelection() 里，只在 readInputSelection 里拦截挡不住这条路。
+  const active = document.activeElement;
+  if (active && isSensitiveInput(active)) return null;
+  const selection = window.getSelection();
+  if (selection) {
+    const text = selection.toString().trim();
+    if (text) {
+      const range =
+        selection.rangeCount > 0 ? selection.getRangeAt(0) : null;
+      return { text, rect: range ? range.getBoundingClientRect() : null };
+    }
+  }
+  return readInputSelection();
+}
+
+async function init() {
   try {
+    // 划词弹窗文案走 i18n，先确定界面语言
+    await initLanguage();
     addStyles();
     document.querySelector(".glm-translator-icon")?.remove();
     document.querySelector("#glm-translator-container")?.remove();
@@ -80,39 +140,58 @@ function init() {
 
     chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
       if (request.action === "contextMenuTranslate") {
-        try {
-          const selection = window.getSelection();
-          const text = selection.toString().trim();
-          if (!text) {
-            sendResponse({ success: false, error: "没有选中文本" });
-            return true;
-          }
-          const range =
-            selection.rangeCount > 0 ? selection.getRangeAt(0) : null;
-          if (!range) {
-            sendResponse({ success: false, error: "未获取到选区" });
-            return true;
-          }
-          const rect = range.getBoundingClientRect();
-          const iconX = rect.left + rect.width / 2;
-          const iconY = rect.bottom + 8;
-          const popupX = Math.max(20, Math.min(iconX, window.innerWidth - 300));
-          const popupY = Math.max(20, Math.min(iconY, window.innerHeight - 150));
-          showPopup(popupX, popupY, text);
-          setTimeout(() => translateText(text), 50);
-          sendResponse({ success: true });
-        } catch (error) {
-          sendResponse({ success: false, error: error.message });
-        }
+        handleContextMenuTranslate(request)
+          .then((result) => sendResponse(result))
+          .catch((error) =>
+            sendResponse({ success: false, error: error.message })
+          );
         return true;
       }
       if (request.action === "translateProgress") {
+        // popup 的进度带 requestId（由它自己过滤）；划词弹窗只收自己发起的、不带 id 的进度
+        if (request.requestId != null) return;
         updateProgress(request.current, request.total);
       }
     });
   } catch (error) {
     console.error("初始化划词翻译失败:", error);
   }
+}
+
+/**
+ * 右键菜单 / 快捷键入口：优先用后台带来的 info.selectionText
+ * （输入框、textarea 与 iframe 内的选区都能拿到），没有时回退读页面选区。
+ * @param {{text?: string}} request
+ */
+async function handleContextMenuTranslate(request) {
+  const local = readCurrentSelection();
+  // 右键菜单的选中文本由浏览器给出，可能带出密码框等敏感输入里的内容：
+  // 焦点在敏感输入上时不采信它（readCurrentSelection 已经跳过这类输入）。
+  const active = document.activeElement;
+  const fromMenu =
+    active && isSensitiveInput(active) ? "" : (request?.text || "").trim();
+  const text = fromMenu || local?.text || "";
+  if (!text) {
+    return { success: false, error: t("selection.noSelection") };
+  }
+
+  const rect = local?.rect;
+  const anchorX =
+    rect && rect.width ? rect.left + rect.width / 2 : window.innerWidth / 2;
+  const anchorY =
+    rect && rect.height ? rect.bottom + 8 : window.innerHeight / 2;
+  const popupX = Math.max(20, Math.min(anchorX, window.innerWidth - 300));
+  const popupY = Math.max(20, Math.min(anchorY, window.innerHeight - 150));
+
+  const settings = await loadGeneral();
+  if (isDomainBlacklisted(location.hostname, settings.domainBlacklist)) {
+    showNotice(popupX, popupY, t("selection.blacklisted"));
+    return { success: true, blacklisted: true };
+  }
+
+  showPopup(popupX, popupY, text);
+  setTimeout(() => translateText(text), 50);
+  return { success: true };
 }
 
 function isExtensionContextValid() {
@@ -131,8 +210,8 @@ async function handleSelection(event) {
     if (container && container.contains(event.target)) return;
   }
 
-  const selection = window.getSelection();
-  const text = selection.toString().trim();
+  const picked = readCurrentSelection();
+  const text = picked?.text || "";
 
   if (!text) {
     hideIcon();
@@ -158,9 +237,8 @@ async function handleSelection(event) {
       iconX = event.clientX;
       iconY = event.clientY;
     } else {
-      const range = selection.rangeCount > 0 ? selection.getRangeAt(0) : null;
-      if (!range) return;
-      const rect = range.getBoundingClientRect();
+      const rect = picked?.rect;
+      if (!rect) return;
       iconX = rect.left + rect.width / 2;
       iconY = rect.top + rect.height / 2;
     }
@@ -201,7 +279,7 @@ function createTranslationIcon() {
   translationIcon.className = "glm-translator-icon";
   const img = document.createElement("img");
   img.src = chrome.runtime.getURL("icons/icon48.png");
-  img.alt = "翻译";
+  img.alt = t("selection.translation");
   translationIcon.appendChild(img);
 
   Object.assign(translationIcon.style, {
@@ -268,8 +346,7 @@ function handleIconClick() {
 }
 
 function languageLabel(code) {
-  if (!code || code === "auto") return "自动检测";
-  return allLanguages[code] || code;
+  return getLanguageDisplayName(code || "auto");
 }
 
 function buildLangSelect(value, includeAuto) {
@@ -287,14 +364,14 @@ function buildLangSelect(value, includeAuto) {
   if (includeAuto) {
     const opt = document.createElement("option");
     opt.value = "auto";
-    opt.textContent = "自动检测";
+    opt.textContent = languageLabel("auto");
     select.appendChild(opt);
   }
-  for (const [code, name] of Object.entries(allLanguages)) {
-    if (code === "detect") continue;
+  for (const code of Object.keys(allLanguages)) {
+    if (code === "detect" || code === "auto") continue;
     const opt = document.createElement("option");
     opt.value = code;
-    opt.textContent = name;
+    opt.textContent = languageLabel(code);
     select.appendChild(opt);
   }
   select.value = value;
@@ -312,12 +389,23 @@ function runPopupCleanup() {
 }
 
 function hidePopup() {
+  // 让所有在途结果失效，避免关闭后把旧译文写回新弹窗
+  activeTranslateToken++;
+
+  const container = document.querySelector("#glm-translator-container");
+  const hadPending = hasPendingTranslation;
+  hasPendingTranslation = false;
+
   runPopupCleanup();
-  document.querySelector("#glm-translator-container")?.remove();
-  try {
-    chrome.runtime.sendMessage({ action: "cancelTranslate" }).catch(() => {});
-  } catch (_) {
-    /* ignore */
+  container?.remove();
+
+  // 只有确实存在进行中的翻译才通知后台取消；关闭空弹窗不再发请求
+  if (hadPending) {
+    try {
+      chrome.runtime.sendMessage({ action: "cancelTranslate" }).catch(() => {});
+    } catch (_) {
+      /* ignore */
+    }
   }
 }
 
@@ -328,6 +416,8 @@ function hidePopup() {
  */
 function showPopup(x, y, originalHint = "") {
   hidePopup();
+  // 新弹窗的检测结果未知，交换按钮先禁用，翻译完再放开
+  lastDetectedLang = null;
 
   const container = document.createElement("div");
   container.id = "glm-translator-container";
@@ -369,8 +459,10 @@ function showPopup(x, y, originalHint = "") {
   sourceSelect.dataset.role = "source-lang";
   const swapBtn = document.createElement("button");
   swapBtn.type = "button";
+  swapBtn.dataset.role = "swap";
   swapBtn.textContent = "⇄";
-  swapBtn.title = "交换语言";
+  swapBtn.title = t("selection.swap");
+  swapBtn.setAttribute("aria-label", t("selection.swap"));
   Object.assign(swapBtn.style, {
     border: "none",
     background: "#e2e8f0",
@@ -395,7 +487,7 @@ function showPopup(x, y, originalHint = "") {
 
   const closeBtn = document.createElement("button");
   closeBtn.type = "button";
-  closeBtn.setAttribute("aria-label", "关闭");
+  closeBtn.setAttribute("aria-label", t("selection.close"));
   closeBtn.textContent = "×";
   Object.assign(closeBtn.style, {
     width: "28px",
@@ -428,7 +520,7 @@ function showPopup(x, y, originalHint = "") {
   const originalLabel = document.createElement("div");
   originalLabel.style.cssText =
     "font-size:11px;color:#94a3b8;margin-bottom:4px;font-weight:600;";
-  originalLabel.textContent = "原文";
+  originalLabel.textContent = t("selection.original");
   const originalTextEl = document.createElement("div");
   originalTextEl.dataset.role = "original";
   originalTextEl.style.cssText =
@@ -442,10 +534,10 @@ function showPopup(x, y, originalHint = "") {
   const resultLabel = document.createElement("div");
   resultLabel.style.cssText =
     "font-size:11px;color:#94a3b8;margin-bottom:4px;font-weight:600;";
-  resultLabel.textContent = "译文";
+  resultLabel.textContent = t("selection.translation");
   const resultEl = document.createElement("div");
   resultEl.dataset.role = "result";
-  resultEl.className = "result";
+  resultEl.className = "glm-result";
   resultEl.style.cssText =
     "font-size:14px;color:#1e293b;white-space:pre-wrap;word-break:break-word;line-height:1.6;";
   resultEl.textContent = "";
@@ -453,7 +545,7 @@ function showPopup(x, y, originalHint = "") {
   loadingEl.dataset.role = "loading";
   loadingEl.style.cssText =
     "display:flex;align-items:center;justify-content:center;gap:6px;padding:24px;color:#64748b;font-size:13px;";
-  loadingEl.textContent = "翻译中…";
+  loadingEl.textContent = t("popup.translating");
   resultSection.appendChild(resultLabel);
   resultSection.appendChild(loadingEl);
   resultSection.appendChild(resultEl);
@@ -471,8 +563,8 @@ function showPopup(x, y, originalHint = "") {
 
   const copyBtn = document.createElement("button");
   copyBtn.type = "button";
-  copyBtn.title = "复制译文";
-  copyBtn.textContent = "复制";
+  copyBtn.title = t("popup.copyTranslation");
+  copyBtn.textContent = t("selection.copy");
   styleActionBtn(copyBtn);
 
   actionBar.appendChild(copyBtn);
@@ -489,9 +581,9 @@ function showPopup(x, y, originalHint = "") {
     if (!text) return;
     try {
       await navigator.clipboard.writeText(text);
-      copyBtn.textContent = "已复制";
+      copyBtn.textContent = t("popup.copySuccess");
       setTimeout(() => {
-        copyBtn.textContent = "复制";
+        copyBtn.textContent = t("selection.copy");
       }, 800);
     } catch (err) {
       console.error("复制失败:", err);
@@ -500,24 +592,40 @@ function showPopup(x, y, originalHint = "") {
 
   const retranslate = () => {
     const text = currentOriginalText || originalTextEl.textContent;
-    if (text) translateText(text, true);
+    if (text) translateText(text);
   };
 
   sourceSelect.addEventListener("change", () => {
     currentSourceLang = sourceSelect.value;
+    // 手动改了源语言就不再依赖旧的检测结果
+    if (currentSourceLang !== "auto") lastDetectedLang = null;
+    refreshSwapState(container);
     retranslate();
   });
   targetSelect.addEventListener("change", () => {
     currentTargetLang = targetSelect.value;
+    refreshSwapState(container);
     retranslate();
   });
   swapBtn.addEventListener("click", () => {
-    if (currentSourceLang === "auto") return;
-    const t = currentSourceLang;
-    currentSourceLang = currentTargetLang;
-    currentTargetLang = t;
+    if (currentSourceLang === "auto") {
+      // auto 时用检测结果当新的源语言；和目标语言撞车就按中英推断
+      if (!lastDetectedLang) return;
+      const nextSource = lastDetectedLang;
+      let nextTarget = currentTargetLang;
+      if (nextTarget === nextSource) {
+        nextTarget = nextTarget === "zh" ? "en" : "zh";
+      }
+      currentSourceLang = nextSource;
+      currentTargetLang = nextTarget;
+    } else {
+      const previousSource = currentSourceLang;
+      currentSourceLang = currentTargetLang;
+      currentTargetLang = previousSource;
+    }
     sourceSelect.value = currentSourceLang;
     targetSelect.value = currentTargetLang;
+    refreshSwapState(container);
     retranslate();
   });
 
@@ -603,7 +711,41 @@ function showPopup(x, y, originalHint = "") {
     container.style.opacity = "1";
   });
 
+  refreshSwapState(container);
+
   return container;
+}
+
+/**
+ * 交换按钮可用性：auto 源语言下需要已知的检测结果才能交换。
+ * @param {ParentNode|null} container
+ */
+function refreshSwapState(container) {
+  const btn = container?.querySelector('[data-role="swap"]');
+  if (!btn) return;
+  const disabled = currentSourceLang === "auto" && !lastDetectedLang;
+  btn.disabled = disabled;
+  btn.setAttribute("aria-disabled", disabled ? "true" : "false");
+  btn.style.opacity = disabled ? "0.45" : "1";
+  btn.style.cursor = disabled ? "not-allowed" : "pointer";
+}
+
+/**
+ * 只显示一条提示（例如命中黑名单），不发起翻译。
+ * @param {number} x
+ * @param {number} y
+ * @param {string} message
+ */
+function showNotice(x, y, message) {
+  const container = showPopup(x, y, "");
+  const loadingEl = container.querySelector('[data-role="loading"]');
+  if (loadingEl) loadingEl.style.display = "none";
+  const resultEl = container.querySelector('[data-role="result"]');
+  if (resultEl) {
+    resultEl.textContent = message;
+    resultEl.style.color = "#dc2626";
+  }
+  updateProgress(0, 0);
 }
 
 function styleActionBtn(btn) {
@@ -625,7 +767,10 @@ function updateProgress(current, total) {
   if (!progressEl) return;
   if (total > 1) {
     progressEl.style.display = "block";
-    progressEl.textContent = `正在翻译 ${current}/${total} 段…`;
+    progressEl.textContent = t("popup.status.translatingChunks", {
+      current,
+      total,
+    });
   } else {
     progressEl.style.display = "none";
   }
@@ -641,14 +786,13 @@ function setLoading(container, loading) {
 /**
  * Safe: only textContent for untrusted strings.
  * @param {string} text
- * @param {boolean} [keepLangs]
  */
-async function translateText(text, keepLangs = false) {
+async function translateText(text) {
   if (!text || !text.trim()) return;
 
   currentOriginalText = text;
-  const token = ++activeTranslateToken;
 
+  // 先确保弹窗存在再取 token：showPopup 内部会 hidePopup（递增 token）
   let container = document.querySelector("#glm-translator-container");
   if (!container) {
     container = showPopup(
@@ -658,6 +802,8 @@ async function translateText(text, keepLangs = false) {
     );
   }
 
+  const token = ++activeTranslateToken;
+
   const originalEl = container.querySelector('[data-role="original"]');
   const resultEl = container.querySelector('[data-role="result"]');
   const detectedEl = container.querySelector('[data-role="detected"]');
@@ -666,10 +812,13 @@ async function translateText(text, keepLangs = false) {
 
   if (originalEl) originalEl.textContent = text;
 
-  if (!keepLangs) {
+  if (!langPrefsLoaded) {
+    // 只在首次翻译时读默认语言，之后沿用弹窗里用户选过的语言
     const settings = await loadGeneral();
+    if (token !== activeTranslateToken) return;
     currentSourceLang = settings.sourceLang || "auto";
     currentTargetLang = settings.targetLang || "zh";
+    langPrefsLoaded = true;
     if (sourceSelect) sourceSelect.value = currentSourceLang;
     if (targetSelect) targetSelect.value = currentTargetLang;
   } else {
@@ -681,14 +830,20 @@ async function translateText(text, keepLangs = false) {
   const resolved = resolveSourceLanguage(text, currentSourceLang);
   if (detectedEl) {
     if (currentSourceLang === "auto" && resolved.detected) {
-      detectedEl.textContent = `检测: ${languageLabel(resolved.detected)}`;
+      lastDetectedLang = resolved.detected;
+      detectedEl.textContent = t("popup.status.detected", {
+        lang: languageLabel(resolved.detected),
+      });
     } else {
+      lastDetectedLang = null;
       detectedEl.textContent = "";
     }
   }
+  refreshSwapState(container);
 
   setLoading(container, true);
   updateProgress(0, 0);
+  hasPendingTranslation = true;
 
   try {
     const response = await sendMessageWithRetry({
@@ -699,6 +854,7 @@ async function translateText(text, keepLangs = false) {
     });
 
     if (token !== activeTranslateToken) return;
+    hasPendingTranslation = false;
 
     setLoading(container, false);
     const progressEl = container.querySelector('[data-role="progress"]');
@@ -712,21 +868,28 @@ async function translateText(text, keepLangs = false) {
       const detected =
         response.detectedLanguage ||
         (currentSourceLang === "auto" ? resolved.detected : null);
-      if (detectedEl && detected) {
-        detectedEl.textContent = `检测: ${languageLabel(detected)}`;
+      if (currentSourceLang === "auto" && detected) {
+        lastDetectedLang = detected;
+        if (detectedEl) {
+          detectedEl.textContent = t("popup.status.detected", {
+            lang: languageLabel(detected),
+          });
+        }
+        refreshSwapState(container);
       }
     } else if (response?.error) {
       resultEl.textContent = response.error;
       resultEl.style.color = "#dc2626";
     } else {
-      resultEl.textContent = "翻译失败: 未知错误";
+      resultEl.textContent = t("popup.translationFailedUnknown");
       resultEl.style.color = "#dc2626";
     }
   } catch (error) {
     if (token !== activeTranslateToken) return;
+    hasPendingTranslation = false;
     setLoading(container, false);
     if (resultEl) {
-      resultEl.textContent = error.message || "未知错误";
+      resultEl.textContent = error.message || t("popup.unknownError");
       resultEl.style.color = "#dc2626";
     }
   }
@@ -759,42 +922,11 @@ function addStyles() {
   document.head.appendChild(style);
 }
 
-// Shortcut: only Alt+G style is handled by extension commands;
-// keep Alt+G local fallback when content is focused
-function addKeyboardShortcutListener() {
-  document.addEventListener("keydown", async (event) => {
-    try {
-      if (!(event.altKey && !event.ctrlKey && !event.shiftKey)) return;
-      if (event.key?.toUpperCase() !== "G") return;
-      const selection = window.getSelection();
-      const text = selection.toString().trim();
-      if (!text) return;
-      const range = selection.getRangeAt(0);
-      const rect = range.getBoundingClientRect();
-      const popupX = Math.max(
-        20,
-        Math.min(rect.left + rect.width / 2, window.innerWidth - 320)
-      );
-      const popupY = Math.max(
-        20,
-        Math.min(rect.bottom + 8, window.innerHeight - 200)
-      );
-      showPopup(popupX, popupY, text);
-      translateText(text);
-      event.preventDefault();
-      event.stopPropagation();
-    } catch (error) {
-      console.error("处理快捷键错误:", error);
-    }
-  });
-}
-
 if (document.readyState === "loading") {
   document.addEventListener("DOMContentLoaded", init);
 } else {
   init();
 }
-addKeyboardShortcutListener();
 
 // Export for unit-test style static audit of escape usage
 export { escapeHtml, translateText as contentTranslateText, hidePopup };

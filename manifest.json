@@ -1,14 +1,14 @@
 {
   "manifest_version": 3,
   "name": "GLM Translator",
-  "version": "1.7.0",
-  "description": "一款简洁高效的网页翻译工具，提供以下功能：\n\n翻译服务：\n• 多种大模型支持 - 支持多种AI翻译接口\n• 用户自配置 - 通过填写自己的API密钥使用服务\n\n核心功能：\n✓ 划词翻译 - 支持选中后立即翻译或显示图标\n✓ 右键菜单 - 快捷翻译选中文本\n✓ 多语言支持 - 支持多种语言互译\n✓ 简洁界面 - 无干扰的翻译体验\n✓ 高度可配置 - 可自定义翻译服务和触发方式",
+  "version": "1.8.0",
+  "description": "划词与右键翻译扩展，支持多引擎、多语言互译，可自定义 AI 接口与密钥。",
   "permissions": ["storage", "contextMenus", "declarativeNetRequest"],
   "host_permissions": [
     "https://open.bigmodel.cn/*",
     "https://ark.cn-beijing.volces.com/*",
     "https://api.siliconflow.cn/*",
-    "https://hunyuan.tencentcloudapi.com/*",
+    "https://tokenhub.tencentmaas.com/*",
     "https://dashscope.aliyuncs.com/*",
     "https://api.deepseek.com/*",
     "https://dict.youdao.com/*",
@@ -17,7 +17,6 @@
     "https://translate.google.com/*",
     "https://translate.googleapis.com/*",
     "https://cn.bing.com/*",
-    "https://www.bing.com/*",
     "https://transmart.qq.com/*",
     "https://index-translate.bilibili.com/*"
   ],
@@ -47,7 +46,8 @@
     {
       "matches": ["<all_urls>"],
       "js": ["src/content/content.js"],
-      "css": ["src/content/styles.css"]
+      "css": ["src/content/styles.css"],
+      "all_frames": true
     }
   ],
   "action": {

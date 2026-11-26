@@ -7,7 +7,9 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
-const { PROVIDER_PRESETS } = await import("../../src/config/providers.js");
+const { PROVIDER_PRESETS, getRecommendedProviders } = await import(
+  "../../src/config/providers.js"
+);
 const { __translations } = await import("../../src/utils/i18n.js");
 
 // 不在 providers.js 模型清单中、但 i18n 键仍需保留的 ID：
@@ -57,6 +59,42 @@ describe("provider model lists are in sync with i18n", () => {
           `orphan i18n key "${key}" in ${lang} has no model in providers.js`
         );
       }
+    }
+  });
+});
+
+describe("preset endpoints stay in sync with host permissions", () => {
+  it("every keyless preset appears in the recommended list", () => {
+    // popup 的免 Key 下拉是从推荐列表派生的：漏登记会让引擎静默消失
+    const recommended = getRecommendedProviders().map((provider) => provider.id);
+    for (const provider of Object.values(PROVIDER_PRESETS)) {
+      if (!provider.noApiKeyRequired) continue;
+      assert.ok(
+        recommended.includes(provider.id),
+        `${provider.id} is keyless but missing from getRecommendedProviders()`
+      );
+    }
+  });
+
+  it("every non-empty preset URL is declared in KNOWN_PROVIDER_ORIGINS and manifest.json", async () => {
+    const { KNOWN_PROVIDER_ORIGINS } = await import(
+      "../../src/utils/providerOrigins.js"
+    );
+    const { readFileSync } = await import("node:fs");
+    const manifest = JSON.parse(
+      readFileSync(new URL("../../manifest.json", import.meta.url), "utf8")
+    );
+    for (const provider of Object.values(PROVIDER_PRESETS)) {
+      if (!provider.url) continue;
+      const pattern = `${new URL(provider.url).origin}/*`;
+      assert.ok(
+        KNOWN_PROVIDER_ORIGINS.includes(pattern),
+        `${provider.id}: ${pattern} missing from KNOWN_PROVIDER_ORIGINS`
+      );
+      assert.ok(
+        manifest.host_permissions.includes(pattern),
+        `${provider.id}: ${pattern} missing from manifest host_permissions`
+      );
     }
   });
 });

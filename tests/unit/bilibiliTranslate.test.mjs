@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 
 const {
   translate,
+  translateImage,
   normalizeModel,
   buildPrompt,
   buildRequestBody,
@@ -111,6 +112,18 @@ describe("bilibiliTranslate response parsing", () => {
       /结果为空/
     );
   });
+
+  it("throws when finish_reason is length so truncated output is not silently accepted", () => {
+    assert.throws(
+      () =>
+        parseBilibiliResponse({
+          choices: [
+            { message: { content: "你好" }, finish_reason: "length" },
+          ],
+        }),
+      /截断/
+    );
+  });
 });
 
 describe("bilibiliTranslate dispatch", () => {
@@ -159,6 +172,42 @@ describe("bilibiliTranslate dispatch", () => {
       translate("y".repeat(__test__.MAX_TEXT_LEN + 1), "en", "zh", { fetchImpl }),
       /长度上限/
     );
+    assert.equal(calls, 0);
+  });
+});
+
+describe("translateImage input", () => {
+  const okFetch = async () => ({
+    ok: true,
+    body: null,
+    headers: { get: () => "application/json" },
+    json: async () => OK_JSON,
+  });
+
+  it("accepts data URLs generated on this device", async () => {
+    const result = await translateImage("data:image/png;base64,AAAA", "auto", "zh", {
+      fetchImpl: okFetch,
+    });
+    assert.equal(result.translatedText, "你好");
+  });
+
+  it("rejects anything that is not an image data URL before any request", async () => {
+    let calls = 0;
+    const fetchImpl = async () => {
+      calls += 1;
+      return okFetch();
+    };
+    for (const bad of [
+      "https://example.com/picture.png",
+      "http://example.com/picture.png",
+      "data:text/plain;base64,SGk=",
+      "not a url",
+    ]) {
+      await assert.rejects(
+        translateImage(bad, "auto", "zh", { fetchImpl }),
+        /图片格式无法识别/
+      );
+    }
     assert.equal(calls, 0);
   });
 });

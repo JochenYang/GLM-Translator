@@ -309,7 +309,8 @@ export async function translateViaBing(text, from = "auto", to = "zh", options =
 
 /**
  * 微软免费翻译（与 translator.js 约定的 provider translate 同签名）。
- * 默认走 Edge 极速端点；在端点失效（404/503/网络故障）时自动降级到 Bing Web 备用端点。
+ * 默认走 Edge 极速端点；在端点失效（404/502/503/网络故障）或 429 重试耗尽时
+ * 自动降级到 Bing Web 备用端点（403 不降级）。
  * @param {string} text
  * @param {string} [from="auto"]
  * @param {string} [to="zh"]
@@ -394,6 +395,11 @@ export async function translate(text, from = "auto", to = "zh", options = {}) {
       canFallbackToBing = true;
     }
     const retryable = status === 429 || status === 403 || status >= 500;
+    // 429 是通道级限流：重试耗尽后允许走 Bing 备用通道，避免整段翻译直接失败。
+    // 403 表示请求被拒（凭据/地域/风控），换个通道大概率同样被拒，因此不降级。
+    if (status === 429 && attempt === rateLimitRetries) {
+      canFallbackToBing = true;
+    }
     if (!retryable || attempt === rateLimitRetries) {
       let body = "";
       try {
@@ -413,7 +419,8 @@ export async function translate(text, from = "auto", to = "zh", options = {}) {
     lastError = new Error(`微软翻译请求失败（HTTP ${status}）`);
   }
 
-  // 若 Edge 接口不可达（404/503/网络断开）且允许备用通道，尝试 Bing 备用通道
+  // 若 Edge 接口不可达（404/502/503/网络断开）或 429 重试耗尽，且允许备用通道，
+  // 尝试 Bing 备用通道
   if (enableBingFallback && canFallbackToBing) {
     try {
       const bingResult = await translateViaBing(q, from, to, options);

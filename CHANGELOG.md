@@ -5,6 +5,134 @@ All notable changes to GLM Translator are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.8.0] - 2026-11-26
+
+### Added
+
+- **Translation style setting**: faithful is now the default and keeps the
+  source tone without adding tone the source lacks; an optional conversational
+  style is available for casual chat. Applies to AI engines only.
+- **Engine and model visibility in the popup**: the engine dropdown lists each
+  configured provider together with its model and shows the model in use.
+  Image translation disables the selector and states that Bilibili Translate
+  always handles images.
+- **Keep translation history toggle**: turning it off stops new entries while
+  existing history stays viewable and can still be cleared.
+- **First run selects a default engine**: a fresh install writes Microsoft free
+  translation as the selected engine, and Settings marks it as in use.
+- **Accessibility**: the language and engine selectors are labelled, keyboard
+  focus is visible, and translation and connection-test results are announced
+  through live regions.
+- **Selection translation inside inputs**: text selected in `input`, `textarea`
+  and iframes can be translated from the context menu.
+- **Localized language names**: language labels follow the interface language
+  instead of showing bare language codes, including in the history list.
+- **Separate default and last-used languages**: changing languages in the popup
+  no longer overwrites the default source/target language saved in Settings,
+  and saving other settings no longer overwrites the last-used pair.
+- **HTTPS guidance for custom endpoints**: non-HTTPS custom URLs warn that the
+  API key is sent in plain text.
+- **Password and payment fields are never translated**: selecting text inside a
+  password, card or one-time-code field and choosing translate does nothing, so
+  credentials are not sent to a translation provider.
+
+### Changed
+
+- **Model lists and endpoints follow the vendors' current documentation**:
+  retired model IDs were removed, Tencent Hunyuan moved to the TokenHub
+  endpoint, each engine defaults to its single recommended model, and dedicated
+  translation models (Hunyuan-MT, Qwen-MT, Hy-MT, Index-Translate) are called
+  with their official request format.
+- **Faithful-first AI prompt**: the prompt now matches the source register,
+  temperature is lowered, `max_tokens` is estimated from the source text and
+  the target language, and truncated output is reported instead of being shown
+  as a complete translation.
+- **Safer preprocessing**: only forged system tags at the start of the input
+  are stripped; body text and whitespace are no longer rewritten, and output
+  quotes are preserved when the source text has them.
+- **Local language detection is no longer sent to the model**: with "Auto"
+  selected the model receives an auto-detected marker, so the local guess only
+  affects UI labels.
+- **Chunking respects abbreviations, decimals, URLs and code fences** (and cuts
+  CJK text after sentence punctuation), and merged output restores the original
+  separators. Youdao also chunks long text and reports an error instead of
+  truncating; Microsoft falls back after retries on 429 are exhausted.
+- **Cancellation is scoped to the requesting page or window**: translating in
+  one tab is no longer interrupted by actions in another. Cancelling an image
+  translation now aborts the network request as well. A text translation and
+  an image translation started from the same popup supersede each other, so
+  only one request is in flight per popup.
+- **Popup request states are distinct**: loading, translating, cancelled and
+  failed are shown separately; failures keep the original error and offer
+  retry; in-flight translations can be cancelled. Segment progress and streamed
+  image text are matched to the request that produced them, so another
+  tab's translation cannot leak into the popup.
+- **Image translation** caps the upload at 2560 px for faster upload and
+  recognition, and only submits images generated on this device.
+- **Engine switching no longer mixes keys**: async loads and connection tests
+  verify the current selection before applying results; keys, URLs and model
+  names are trimmed.
+- **Domain blacklist covers context-menu and shortcut paths** and entries are
+  normalized by stripping protocol, path and port.
+- **Settings page reflects saved state**: cards show "in use" from persisted
+  configuration and "selected, save to apply" for unsaved form changes.
+  Deleting the configuration in use switches to the next saved one (or the
+  default engine) and reports the deletion.
+- **Settings no longer shows part of the API key**: the summary only says
+  whether a key is set.
+- **Provider copy matches the shipped model list** and no longer promises
+  "permanently free", fixed response times or "latest flagship" models.
+- **Shorter store description** for the extension listing.
+- **Secret fields and custom URLs are validated**: `appSecret`/`secret` are
+  recognized and migrated; invalid custom URLs produce a clear error.
+
+### Fixed
+
+- Switching the interface language now refreshes the Settings navigation and
+  option labels immediately; `<html lang>` and the page title follow the
+  interface language.
+- The Settings history tab no longer flashes "no history" before the list has
+  loaded, and a failed clear is reported.
+- Stale results from an earlier language switch no longer replace the latest
+  translation.
+- Context-menu translation works for selections in inputs and iframes instead
+  of reporting "no text selected".
+- Pasting an image no longer clears text that was already typed.
+- Rejection detection no longer flags legitimate sentences such as
+  "He was unable to translate his feelings into words."
+- Error messages from a provider no longer echo the API key or a `Bearer`
+  token into the UI.
+- A denied optional host permission is reported as such for both the
+  connection test and saving, instead of a generic failure.
+- Configuration read errors surface as errors instead of silently switching
+  engines, and a selected engine without configuration is reported explicitly.
+- Image history records no longer overwrite one another; the deduplication key
+  includes the target language.
+- Selection popup: closing it no longer cancels in-flight requests
+  unconditionally; swap works when the source is "Auto"; chosen languages
+  survive a new selection.
+- No user-facing hardcoded Chinese remains in the popup, settings and
+  selection popup.
+- `Alt+G` is handled only by the extension command; context-menu listeners are
+  registered once; message retry recognizes Chrome's
+  `message port closed` text.
+
+### Removed
+
+- **Read-aloud (TTS)**: `speak.js`, the background audio proxy, the `voiceMode`
+  setting, and the related strings and tests.
+- The global cancel singleton; cancellation is now per requester.
+- Unused dependencies: `three`, `lodash-es`, `particles.js`,
+  `@tweenjs/tween.js`, and `fs-extra` (the build script now uses `node:fs`).
+- The unused `https://www.bing.com/*` host permission; the Bing header-rewrite
+  rule is narrowed to `cn.bing.com`.
+- The background no longer requests optional host permissions, which cannot
+  show a prompt without a user gesture. Custom endpoints are granted in
+  Settings when saving.
+- Dead files `src/common/translate.js` and `src/docs/`, plus unused storage
+  helpers. The removed translation module logged configs containing API keys
+  to the console.
+
 ## [1.7.0] - 2026-11-18
 
 ### Added
@@ -15,6 +143,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Origin rewrite for Bilibili**: The extension Origin is replaced
   before the request leaves, because `chrome-extension://` is rejected
   with HTTP 412.
+- **Image translation (OCR)**: Pick, paste or drop an image in the popup to
+  recognize and translate its text. The image channel is fixed to the
+  Bilibili engine regardless of the selected engine, and the translation
+  streams back chunk by chunk.
 
 ## [1.6.0] - 2026-10-08
 

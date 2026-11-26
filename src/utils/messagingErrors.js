@@ -5,7 +5,9 @@
  * 所以 "Receiving end does not exist" 不是唤醒太慢的竞态，而是后台脚本根本没注册上
  * 监听器——重试再多次也不会成功，只能让用户重新加载扩展。
  * 只有 "message channel closed before a response was received" 才是处理中被回收，
- * 换一次唤醒可以恢复。
+ * 换一次唤醒可以恢复。Chrome 还会用另一种措辞表达同一情况：
+ * "The message port closed before a response was received."（port/channel 两种写法），
+ * 两者都必须归为可重试。
  *
  * 把这几类混在一起重试，会把真实原因换成一句笼统文案（"翻译服务暂未就绪"），
  * 用户看不出是翻译接口坏了还是扩展没起来。
@@ -33,6 +35,10 @@ const PATTERNS = [
   [
     MESSAGING_ERROR_KIND.RETRYABLE,
     "message channel closed before a response was received",
+  ],
+  [
+    MESSAGING_ERROR_KIND.RETRYABLE,
+    "message port closed before a response was received",
   ],
   [MESSAGING_ERROR_KIND.RETRYABLE, "A listener indicated an asynchronous response"],
 ];

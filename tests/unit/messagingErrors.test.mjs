@@ -12,6 +12,7 @@ import {
   classifyMessagingError,
   MESSAGING_ERROR_KIND,
 } from "../../src/utils/messagingErrors.js";
+import { __translations } from "../../src/utils/i18n.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = join(__dirname, "../..");
@@ -63,6 +64,17 @@ describe("classifyMessagingError (shipped)", () => {
     );
   });
 
+  it("retries the port-closed wording Chrome actually emits", () => {
+    // Chrome 的真实文案用 "message port closed"，旧代码只匹配 "message channel
+    // closed"，导致可恢复的回收被当成其他错误直接上抛
+    assert.equal(
+      classifyMessagingError(
+        new Error("The message port closed before a response was received.")
+      ),
+      MESSAGING_ERROR_KIND.RETRYABLE
+    );
+  });
+
   it("leaves provider and unrelated errors alone", () => {
     assert.equal(
       classifyMessagingError(new Error("微软翻译请求失败（HTTP 429）")),
@@ -100,7 +112,21 @@ describe("popup/content retry wrapper wiring", () => {
         /MESSAGING_ERROR_KIND\.WORKER_UNAVAILABLE/,
         `${file} must special-case a worker that never started`
       );
-      assert.match(src, /chrome:\/\/extensions/, `${file} must state the recovery step`);
+      // 恢复步骤可以直接写在源码里，也可以走 i18n；走 i18n 时两种语言的文案都要写明。
+      const usesI18nKeys = /t\("error\.worker(Unavailable|LoadFailed)"\)/.test(src);
+      if (usesI18nKeys) {
+        for (const lang of ["zh", "en"]) {
+          for (const key of ["error.workerLoadFailed", "error.workerUnavailable"]) {
+            assert.match(
+              __translations[lang][key] || "",
+              /chrome:\/\/extensions/,
+              `${key} (${lang}) must state the recovery step`
+            );
+          }
+        }
+      } else {
+        assert.match(src, /chrome:\/\/extensions/, `${file} must state the recovery step`);
+      }
       assert.match(src, /lastError\?\.message/, `${file} must keep the raw error`);
     }
   });

@@ -4,7 +4,7 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
@@ -31,18 +31,6 @@ import {
 } from "../../src/services/translator.js";
 import { normalizeGeneralSettings } from "../../src/utils/generalSettings.js";
 import { __test__ as ydTest } from "../../src/services/youdaoTranslate.js";
-import {
-  speakText,
-  scoreVoice,
-  pickBestVoice,
-  isHighQualityVoice,
-  shouldUseOnlineTts,
-  splitTtsChunks,
-  buildGoogleTtsUrl,
-  resolveSpeakLang,
-  isShortWordOrPhrase,
-  buildYoudaoVoiceUrl,
-} from "../../src/utils/speak.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = join(__dirname, "../..");
@@ -132,6 +120,29 @@ describe("domainBlacklist (shipped)", () => {
 
   it("normalizeHost lowercases", () => {
     assert.equal(normalizeHost("Example.COM."), "example.com");
+  });
+
+  it("strips protocol, path and port from user entries", () => {
+    assert.equal(normalizeHost("https://github.com/"), "github.com");
+    assert.equal(normalizeHost("http://Example.com:8080/path?q=1"), "example.com");
+    assert.equal(normalizeHost("localhost:3000"), "localhost");
+    assert.equal(normalizeHost("//cdn.example.com/assets/app.js"), "cdn.example.com");
+  });
+
+  it("matches entries pasted as URLs or with ports", () => {
+    assert.equal(isDomainBlacklisted("github.com", ["https://github.com/"]), true);
+    assert.equal(
+      isDomainBlacklisted("docs.github.com", ["https://github.com/docs"]),
+      true
+    );
+    assert.equal(isDomainBlacklisted("localhost", ["localhost:3000"]), true);
+    assert.equal(isDomainBlacklisted("example.org", ["https://github.com/"]), false);
+  });
+
+  it("keeps leading-dot subdomain matching after URL cleanup", () => {
+    const list = parseBlacklistInput("https://docs.google.com/, .example.com");
+    assert.deepEqual(list, ["docs.google.com", ".example.com"]);
+    assert.equal(isDomainBlacklisted("sub.example.com", list), true);
   });
 });
 
@@ -259,6 +270,72 @@ describe("normalizeGeneralSettings", () => {
     assert.equal(g.selectionTrigger, "instant");
     assert.equal(g.enableSelection, false);
   });
+
+  it("defaults to faithful style and keeps history on", () => {
+    const g = normalizeGeneralSettings({});
+    assert.equal(g.translationStyle, "faithful");
+    assert.equal(g.enableHistory, true);
+    assert.equal(g.lastSourceLang, "auto");
+    assert.equal(g.lastTargetLang, "zh");
+  });
+
+  it("falls back to faithful for an unknown style but keeps colloquial", () => {
+    assert.equal(
+      normalizeGeneralSettings({ translationStyle: "casual" }).translationStyle,
+      "faithful"
+    );
+    assert.equal(
+      normalizeGeneralSettings({ translationStyle: "colloquial" })
+        .translationStyle,
+      "colloquial"
+    );
+  });
+
+  it("turns history off only for an explicit false", () => {
+    assert.equal(
+      normalizeGeneralSettings({ enableHistory: false }).enableHistory,
+      false
+    );
+    assert.equal(
+      normalizeGeneralSettings({ enableHistory: "false" }).enableHistory,
+      true,
+      "只认布尔 false，避免字符串误关"
+    );
+  });
+
+  it("normalizes source === target by moving the target away", () => {
+    assert.equal(
+      normalizeGeneralSettings({ sourceLang: "en", targetLang: "en" })
+        .targetLang,
+      "zh"
+    );
+    assert.equal(
+      normalizeGeneralSettings({ sourceLang: "zh", targetLang: "zh" })
+        .targetLang,
+      "en"
+    );
+    // auto 源语言允许与目标相同
+    assert.equal(
+      normalizeGeneralSettings({ sourceLang: "auto", targetLang: "zh" })
+        .targetLang,
+      "zh"
+    );
+  });
+
+  it("keeps last-used languages separate from defaults and drops voiceMode", () => {
+    const g = normalizeGeneralSettings({
+      sourceLang: "en",
+      targetLang: "ja",
+      lastSourceLang: "ja",
+      lastTargetLang: "en",
+      voiceMode: "local",
+    });
+    assert.equal(g.sourceLang, "en");
+    assert.equal(g.targetLang, "ja");
+    assert.equal(g.lastSourceLang, "ja");
+    assert.equal(g.lastTargetLang, "en");
+    assert.equal("voiceMode" in g, false);
+  });
 });
 
 describe("selection content path XSS static contract", () => {
@@ -294,6 +371,31 @@ describe("manifest least-privilege host_permissions", () => {
       "custom endpoints should use optional_host_permissions"
     );
     assert.ok(hosts.some((h) => h.includes("open.bigmodel.cn")));
+  });
+
+  it("keeps the store description within 132 characters", () => {
+    const manifest = JSON.parse(
+      readFileSync(join(root, "manifest.json"), "utf8")
+    );
+    assert.ok(
+      manifest.description.length <= 132,
+      `description is ${manifest.description.length} chars`
+    );
+  });
+
+  it("drops the unreferenced www.bing.com host and covers all frames", () => {
+    const manifest = JSON.parse(
+      readFileSync(join(root, "manifest.json"), "utf8")
+    );
+    assert.equal(
+      (manifest.host_permissions || []).includes("https://www.bing.com/*"),
+      false
+    );
+    const script = (manifest.content_scripts || []).find((entry) =>
+      (entry.js || []).includes("src/content/content.js")
+    );
+    assert.ok(script, "content script entry must exist");
+    assert.equal(script.all_frames, true);
   });
 });
 
@@ -387,20 +489,133 @@ describe("bilibili DNR origin rewrite", () => {
   });
 });
 
-describe("background translate path ensures host permission from selected config", () => {
-  it("index.js loads selected config URL, not only request.customUrl", () => {
+describe("background host permission handling", () => {
+  it("never requests optional host permissions from the service worker", () => {
+    // chrome.permissions.request 需要用户手势，Service Worker 里必然失败；
+    // 自定义域名的权限只能在设置页保存时申请。
     const src = readFileSync(join(root, "src/background/index.js"), "utf8");
-    assert.match(src, /getSelectedApiConfig/);
-    assert.match(src, /ensureHostPermission/);
-    // Must not only gate on request.customUrl
-    assert.match(src, /resolveConfigUrl|selected\?\.config\?\.url|getSelectedApiConfig/);
-    assert.equal(
-      /if\s*\(\s*request\.customUrl\s*\)\s*\{\s*await ensureHostPermission/.test(
-        src
-      ),
-      false,
-      "must not only call ensureHostPermission when request.customUrl is set"
+    assert.doesNotMatch(src, /chrome\.permissions\.request/);
+    assert.doesNotMatch(src, /ensureHostPermission/);
+  });
+});
+
+describe("custom URL safety wiring (W9)", () => {
+  it("ProviderSetup validates custom URLs and surfaces the insecure/invalid hints", () => {
+    const src = readFileSync(
+      join(root, "src/components/ProviderSetup.vue"),
+      "utf8"
     );
+    assert.match(src, /classifyCustomUrl/);
+    assert.match(src, /t\("provider\.urlInsecure"\)/);
+    assert.match(src, /t\("provider\.urlInvalid"\)/);
+    // 解析不出地址的 URL 不能被放行
+    assert.doesNotMatch(
+      src,
+      /!pattern\s*\|\|\s*!chrome\.permissions\?\.request\)\s*return true/
+    );
+  });
+});
+
+describe("background per-owner cancellation (W10)", () => {
+  const src = readFileSync(join(root, "src/background/index.js"), "utf8");
+
+  it("no longer uses the global cancel singleton", () => {
+    assert.equal(/cancelActiveTranslation/.test(src), false);
+  });
+
+  it("keys controllers per sender and only cancels the sender's own one", () => {
+    assert.match(src, /translationControllers\s*=\s*new Map\(\)/);
+    assert.match(src, /sender\?\.tab\?\.id\s*[!=]=\s*null/);
+    // ownerKey 带上 frameId：开启 all_frames 后同一标签页的每个 frame 各自隔离
+    assert.match(
+      src,
+      /`tab:\$\{sender\.tab\.id\}(:\$\{sender\.frameId\})?`/
+    );
+    assert.match(src, /typeof sender\.frameId === "number"/);
+    assert.match(src, /AbortController/);
+    // cancelTranslate 分支按 ownerKey 取控制器，而不是全局 abort
+    assert.match(
+      src,
+      /cancelTranslate[\s\S]{0,400}?ownerKeyFor\(sender\)[\s\S]{0,400}?controller\.abort\(\)/
+    );
+  });
+
+  it("passes the controller signal and style into translateTextChunked", () => {
+    assert.match(src, /translateTextChunked\(/);
+    assert.match(src, /signal:\s*controller\.signal/);
+    assert.match(src, /style:\s*general\.translationStyle/);
+  });
+
+  it("reads general settings and gates history on enableHistory", () => {
+    assert.match(src, /normalizeGeneralSettings/);
+    assert.match(src, /general\.enableHistory !== false/);
+  });
+
+  it("registers the context menu click listener only once and forwards selection", () => {
+    assert.match(src, /contextMenuListenerRegistered/);
+    assert.match(src, /info\.selectionText/);
+    assert.match(src, /frameId/);
+  });
+});
+
+describe("content selection flow contracts (W12/W13/W14)", () => {
+  const src = readFileSync(join(root, "src/content/content.js"), "utf8");
+
+  it("removes the local Alt+G shortcut listener", () => {
+    assert.equal(/addKeyboardShortcutListener/.test(src), false);
+  });
+
+  it("invalidates in-flight results and cancels only when a request is pending", () => {
+    assert.match(src, /function hidePopup\(\)\s*\{[\s\S]*?activeTranslateToken\+\+/);
+    assert.match(src, /hasPendingTranslation/);
+    assert.match(
+      src,
+      /if \(hadPending\)[\s\S]{0,200}?cancelTranslate/
+    );
+  });
+
+  it("checks the token after the settings await", () => {
+    assert.match(
+      src,
+      /const settings = await loadGeneral\(\);\s*if \(token !== activeTranslateToken\) return;/
+    );
+  });
+
+  it("keeps chosen languages instead of resetting to defaults on each selection", () => {
+    assert.match(src, /langPrefsLoaded/);
+    assert.equal(
+      /!keepLangs[\s\S]{0,120}?currentSourceLang = settings\.sourceLang/.test(src),
+      false,
+      "should not reset languages on every new selection"
+    );
+  });
+
+  it("reads input/textarea selections as a fallback", () => {
+    assert.match(src, /selectionStart/);
+    assert.match(src, /selectionEnd/);
+    assert.match(src, /request\?\.text/);
+  });
+
+  it("never reads selections from password or payment inputs", () => {
+    // 密码框里选中的内容一旦发往翻译服务商，等于把密码发给了第三方
+    assert.match(src, /function isSensitiveInput/);
+    assert.match(src, /type === "password"/);
+    assert.match(src, /if \(isSensitiveInput\(el\)\) return null;/);
+    // 浏览器会把密码框内的选区以掩码圆点暴露在 window.getSelection() 里，
+    // 读取选区的入口处要整体拦下，只守输入框分支会被绕过
+    assert.match(
+      src,
+      /function readCurrentSelection\(\) \{[\s\S]{0,600}if \(active && isSensitiveInput\(active\)\) return null;/
+    );
+    // 右键路径优先用浏览器给的选中文本，焦点在敏感输入上时不能采信
+    assert.match(src, /isSensitiveInput\(active\)/);
+    assert.match(src, /const text = fromMenu \|\| local\?\.text \|\| "";/);
+  });
+
+  it("swaps from auto using the detected language and names the result node", () => {
+    assert.match(src, /lastDetectedLang/);
+    assert.match(src, /className = "glm-result"/);
+    assert.equal(/className = "result"/.test(src), false);
   });
 });
 
@@ -429,76 +644,8 @@ describe("youdaoTranslate helpers (shipped)", () => {
   });
 });
 
-describe("speakText Web Speech helper (shipped)", () => {
-  it("is implemented with local + online Chinese fallback", () => {
-    const src = readFileSync(join(root, "src/utils/speak.js"), "utf8");
-    assert.match(src, /speechSynthesis/);
-    assert.match(src, /SpeechSynthesisUtterance/);
-    assert.match(src, /translate\.google\.com\/translate_tts/);
-    assert.match(src, /shouldUseOnlineTts/);
-    assert.equal(typeof speakText, "function");
-  });
-
-  it("pickBestVoice prefers Natural Microsoft English over generic", () => {
-    const voices = [
-      { name: "Microsoft David", lang: "en-US", voiceURI: "david", localService: true, default: false },
-      {
-        name: "Microsoft Aria Online (Natural) - English (United States)",
-        lang: "en-US",
-        voiceURI: "aria",
-        localService: false,
-        default: false,
-      },
-      { name: "Google 普通话", lang: "zh-CN", voiceURI: "zh", localService: false, default: false },
-    ];
-    const best = pickBestVoice(voices, "en");
-    assert.equal(best.voiceURI, "aria");
-    assert.ok(scoreVoice(voices[1], "en-US") > scoreVoice(voices[0], "en-US"));
-  });
-
-  it("treats Huihui Desktop as low quality and prefers online Chinese TTS", () => {
-    const huihui = {
-      name: "Microsoft Huihui Desktop - Chinese (Simplified)",
-      lang: "zh-CN",
-      voiceURI: "huihui",
-      localService: true,
-      default: true,
-    };
-    const xiaoxiao = {
-      name: "Microsoft Xiaoxiao Online (Natural) - Chinese (Mainland)",
-      lang: "zh-CN",
-      voiceURI: "xiaoxiao",
-      localService: false,
-      default: false,
-    };
-    assert.equal(isHighQualityVoice(huihui), false);
-    assert.equal(isHighQualityVoice(xiaoxiao), true);
-    assert.equal(shouldUseOnlineTts(huihui, scoreVoice(huihui, "zh-CN"), "zh-CN"), true);
-    assert.equal(shouldUseOnlineTts(xiaoxiao, scoreVoice(xiaoxiao, "zh-CN"), "zh-CN"), false);
-    assert.ok(scoreVoice(xiaoxiao, "zh-CN") > scoreVoice(huihui, "zh-CN"));
-  });
-
-  it("splitTtsChunks and google url helpers work", () => {
-    const chunks = splitTtsChunks("你好。".repeat(80), 40);
-    assert.ok(chunks.length > 1);
-    const url = buildGoogleTtsUrl("你好世界", "zh-CN");
-    assert.match(url, /translate\.google\.com\/translate_tts/);
-    assert.match(url, /tl=zh-CN/);
-    assert.equal(resolveSpeakLang("这是一段中文", "en").startsWith("zh"), true);
-  });
-
-  it("content.js no longer exposes selection TTS", () => {
-    const src = readFileSync(join(root, "src/content/content.js"), "utf8");
-    assert.equal(/speakText/.test(src), false);
-  });
-
-  it("background proxies fetchTtsAudio", () => {
-    const src = readFileSync(join(root, "src/background/index.js"), "utf8");
-    assert.match(src, /fetchTtsAudio/);
-    assert.match(src, /translate\.google\.com/);
-  });
-
-  it("cleanOutput strips wrappers, prefixes and quotes", () => {
+describe("cleanOutput (shipped)", () => {
+  it("strips wrappers, prefixes and quotes", () => {
     assert.equal(cleanOutput("<text>\nHello world\n</text>"), "Hello world");
     assert.equal(cleanOutput("译文：今天天气很好"), "今天天气很好");
     assert.equal(cleanOutput("Translation: How are you?"), "How are you?");
@@ -506,20 +653,32 @@ describe("speakText Web Speech helper (shipped)", () => {
     assert.equal(cleanOutput("“很高兴认识你”"), "很高兴认识你");
     assert.equal(cleanOutput("「很高兴认识你」"), "很高兴认识你");
   });
+});
 
-  it("identifies short words/phrases and builds Youdao voice URLs", () => {
-    assert.equal(isShortWordOrPhrase("apple", "en"), true);
-    assert.equal(isShortWordOrPhrase("look forward to", "en"), true);
-    assert.equal(isShortWordOrPhrase("This is a long sentence with period.", "en"), false);
-    assert.equal(isShortWordOrPhrase("你好", "zh"), true);
-    assert.equal(isShortWordOrPhrase("这是一段非常长的中文句子并且带句号。", "zh"), false);
+describe("speech removal (W22/W24)", () => {
+  it("deletes speak.js and the deprecated stubs", () => {
+    for (const file of [
+      "src/utils/speak.js",
+      "src/content/selection.js",
+      "src/background/background.js",
+    ]) {
+      assert.equal(
+        existsSync(join(root, file)),
+        false,
+        `${file} should stay deleted`
+      );
+    }
+  });
 
-    const enUrl = buildYoudaoVoiceUrl("apple", "en", "us");
-    assert.match(enUrl, /dict\.youdao\.com\/dictvoice/);
-    assert.match(enUrl, /type=2/);
+  it("keeps no speech wiring in content or background", () => {
+    for (const file of ["src/content/content.js", "src/background/index.js"]) {
+      const src = readFileSync(join(root, file), "utf8");
+      assert.equal(/speakText|fetchTtsAudio|voiceMode/.test(src), false, file);
+    }
+  });
 
-    const zhUrl = buildYoudaoVoiceUrl("你好", "zh");
-    assert.match(zhUrl, /le=zh/);
+  it("normalizeGeneralSettings no longer returns voiceMode", () => {
+    assert.equal("voiceMode" in normalizeGeneralSettings({}), false);
   });
 });
 

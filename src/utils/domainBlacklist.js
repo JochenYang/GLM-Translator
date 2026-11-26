@@ -3,13 +3,44 @@
  */
 
 /**
- * Normalize a hostname (strip trailing dots, lower-case).
+ * Strip an optional trailing :port, keeping bracketed IPv6 literals intact.
+ * @param {string} value
+ * @returns {string}
+ */
+function stripPort(value) {
+  if (value.startsWith("[")) {
+    const end = value.indexOf("]");
+    return end === -1 ? value : value.slice(0, end + 1);
+  }
+  return value.replace(/:\d+$/, "");
+}
+
+/**
+ * Normalize a host or user-entered blacklist entry (strip protocol, path, port,
+ * trailing dots, lower-case). Accepts full URLs ("https://github.com/x"),
+ * host:port ("localhost:3000") and protocol-relative ("//example.com/x").
  * @param {string} host
  * @returns {string}
  */
 export function normalizeHost(host) {
   if (!host) return "";
-  return String(host).trim().toLowerCase().replace(/\.+$/, "");
+  let value = String(host).trim().toLowerCase();
+  if (!value) return "";
+
+  // 完整 URL 先交给 URL 解析，避免手写规则漏掉端口/凭据/查询串
+  if (/^[a-z][a-z0-9+.-]*:\/\//.test(value)) {
+    try {
+      return stripPort(new URL(value).hostname).replace(/\.+$/, "");
+    } catch {
+      /* 非法 URL 回退到下面的字符串处理 */
+    }
+  }
+
+  // 协议相对地址与路径/查询/片段
+  value = value.replace(/^\/\//, "");
+  value = value.split(/[/?#]/)[0];
+  value = stripPort(value);
+  return value.replace(/\.+$/, "");
 }
 
 /**

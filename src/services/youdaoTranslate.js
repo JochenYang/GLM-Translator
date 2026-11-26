@@ -278,8 +278,14 @@ function postForm(url, params, signal, fetchImpl) {
 }
 
 function normalizeQuery(text) {
-  let q = text == null ? "" : String(text);
-  if (q.length > MAX_TEXT_LEN) q = q.slice(0, MAX_TEXT_LEN);
+  const q = text == null ? "" : String(text);
+  // 超限必须报错：静默 slice 会让用户以为整段译完，实际丢了尾部内容。
+  // 分块由调用方（translator.js）负责，这里只做最后一道长度校验。
+  if (q.length > MAX_TEXT_LEN) {
+    throw new Error(
+      `文本超出有道翻译长度上限（${MAX_TEXT_LEN} 字符），请分段翻译`
+    );
+  }
   if (!q.trim()) throw new Error("翻译文本不能为空");
   return q;
 }

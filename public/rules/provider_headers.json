@@ -24,7 +24,7 @@
       ]
     },
     "condition": {
-      "urlFilter": "||bing.com/ttranslatev3",
+      "urlFilter": "||cn.bing.com/ttranslatev3",
       "resourceTypes": ["xmlhttprequest"]
     }
   },

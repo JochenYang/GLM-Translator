@@ -3,7 +3,7 @@ import vue from "@vitejs/plugin-vue";
 import { resolve } from "path";
 import { crx } from "@crxjs/vite-plugin";
 import manifest from "./manifest.json";
-import fs from "fs-extra";
+import { mkdirSync, copyFileSync, cpSync, existsSync } from "node:fs";
 
 // 复制额外静态资源（样式与最新图标）
 function copyStaticAssets() {
@@ -11,16 +11,19 @@ function copyStaticAssets() {
     name: "copy-static-assets",
     writeBundle() {
       // 确保目标目录存在
-      fs.ensureDirSync("dist/src/content");
+      mkdirSync("dist/src/content", { recursive: true });
       // 复制CSS文件
-      fs.copyFileSync("src/content/styles.css", "dist/src/content/styles.css");
+      copyFileSync("src/content/styles.css", "dist/src/content/styles.css");
 
       // 确保 public/icons 完整同步到 dist/icons 和 dist/public/icons
-      if (fs.existsSync("public/icons")) {
-        fs.ensureDirSync("dist/icons");
-        fs.copySync("public/icons", "dist/icons", { overwrite: true });
-        fs.ensureDirSync("dist/public/icons");
-        fs.copySync("public/icons", "dist/public/icons", { overwrite: true });
+      if (existsSync("public/icons")) {
+        mkdirSync("dist/icons", { recursive: true });
+        cpSync("public/icons", "dist/icons", { recursive: true, force: true });
+        mkdirSync("dist/public/icons", { recursive: true });
+        cpSync("public/icons", "dist/public/icons", {
+          recursive: true,
+          force: true,
+        });
       }
     },
   };

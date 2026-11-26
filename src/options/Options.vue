@@ -2,7 +2,7 @@
   <div class="min-h-screen bg-slate-100 text-slate-800">
     <header class="sticky top-0 z-20 border-b border-slate-200 bg-white">
       <div class="mx-auto flex max-w-5xl items-center gap-3 px-6 py-3">
-        <img :src="logoUrl" alt="GLM Translator" class="h-8 w-8" />
+        <img :src="logoUrl" alt="" aria-hidden="true" class="h-8 w-8" />
         <div>
           <h1 class="text-sm font-semibold leading-5">GLM Translator</h1>
           <p class="text-xs text-slate-500">{{ t("settings.title") }}</p>
@@ -17,6 +17,7 @@
             <button
               v-for="lang in ['zh', 'en']"
               :key="lang"
+              type="button"
               @click="switchLanguage(lang)"
               :class="[
                 'rounded-md px-3 py-1 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500',
@@ -24,6 +25,7 @@
                   ? 'bg-white text-primary-600 shadow-sm'
                   : 'text-slate-600 hover:text-slate-900',
               ]"
+              :aria-pressed="currentLanguage === lang"
             >
               {{ lang === "zh" ? t("lang.chinese") : t("lang.english") }}
             </button>
@@ -44,6 +46,7 @@
             <button
               v-for="tab in tabs"
               :key="tab.id"
+              type="button"
               @click="activeTab = tab.id"
               :class="['nav-item', activeTab === tab.id ? 'nav-item-active' : '']"
               :aria-current="activeTab === tab.id ? 'page' : undefined"
@@ -68,7 +71,7 @@
         <!-- 内容区 -->
         <div class="min-w-0">
           <!-- 翻译服务 -->
-          <ProviderSetup v-if="activeTab === 'provider'" />
+          <ProviderSetup v-if="activeTab === 'provider'" :language="currentLanguage" />
 
           <!-- 通用设置 -->
           <div v-else-if="activeTab === 'general'" class="space-y-5">
@@ -204,6 +207,66 @@
                 </div>
               </div>
             </section>
+
+            <!-- 翻译风格 -->
+            <section class="card-section">
+              <h2 id="translation-style-title" class="section-title">
+                {{ t("settings.style.title") }}
+              </h2>
+              <div
+                class="mt-4 flex flex-wrap gap-2"
+                role="radiogroup"
+                aria-labelledby="translation-style-title"
+              >
+                <label
+                  v-for="option in styleOptions"
+                  :key="option.value"
+                  :class="[
+                    'flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm transition-colors',
+                    settings.translationStyle === option.value
+                      ? 'border-primary-500 bg-primary-50 text-primary-700'
+                      : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300',
+                  ]"
+                >
+                  <input
+                    v-model="settings.translationStyle"
+                    @change="saveSettings"
+                    type="radio"
+                    name="translationStyle"
+                    :value="option.value"
+                    class="h-4 w-4 border-slate-300 text-primary-600 focus:ring-primary-500"
+                  />
+                  {{ option.label }}
+                </label>
+              </div>
+              <p class="field-hint mt-3">
+                {{ t("settings.style.desc") }}
+              </p>
+            </section>
+
+            <!-- 翻译历史开关 -->
+            <section class="card-section">
+              <h2 class="section-title">
+                {{ t("settings.tab.history") }}
+              </h2>
+              <div class="mt-4">
+                <label class="flex items-center gap-2 text-sm" for="enable-history">
+                  <input
+                    id="enable-history"
+                    v-model="settings.enableHistory"
+                    @change="saveSettings"
+                    type="checkbox"
+                    class="h-4 w-4 rounded border-slate-300 text-primary-600 focus:ring-primary-500"
+                  />
+                  <span class="text-slate-700">
+                    {{ t("settings.history.enable") }}
+                  </span>
+                </label>
+                <p class="field-hint">
+                  {{ t("settings.history.desc") }}
+                </p>
+              </div>
+            </section>
           </div>
 
           <!-- 翻译历史 -->
@@ -212,14 +275,18 @@
               <h2 class="section-title">
                 {{ t("settings.tab.history") }}
               </h2>
-              <button @click="clearHistory" class="btn-danger-ghost px-3 py-1.5">
+              <button type="button" @click="clearHistory" class="btn-danger-ghost px-3 py-1.5">
                 {{ t("settings.history.clear") }}
               </button>
             </div>
-            <p v-if="history.length === 0" class="mt-6 text-sm text-slate-500">
+            <!-- 读取完成前不显示空态，避免先闪一下「暂无翻译历史」 -->
+            <p
+              v-if="historyLoaded && history.length === 0"
+              class="mt-6 text-sm text-slate-500"
+            >
               {{ t("settings.history.empty") }}
             </p>
-            <ul v-else class="mt-4 max-h-[28rem] space-y-3 overflow-y-auto pr-1">
+            <ul v-else-if="history.length > 0" class="mt-4 max-h-[28rem] space-y-3 overflow-y-auto pr-1">
               <li
                 v-for="(item, idx) in history"
                 :key="idx"
@@ -228,8 +295,8 @@
                 <div class="mb-1 flex items-center gap-2 text-xs text-slate-400">
                   <span>{{ formatTime(item.timestamp) }}</span>
                   <span v-if="item.from || item.detectedLanguage" class="badge-neutral">
-                    {{ item.detectedLanguage || item.from || "?" }} →
-                    {{ item.to || "?" }}
+                    {{ historyLangLabel(item.detectedLanguage || item.from) }} →
+                    {{ historyLangLabel(item.to) }}
                   </span>
                 </div>
                 <div class="whitespace-pre-wrap break-words text-slate-500">
@@ -249,7 +316,8 @@
             <div class="text-center">
               <img
                 :src="logoUrl"
-                alt="GLM Translator"
+                alt=""
+                aria-hidden="true"
                 class="mx-auto mb-3 h-14 w-auto"
               />
               <h2 class="text-xl font-bold text-slate-800">
@@ -345,17 +413,23 @@ export default {
       logoUrl: chrome.runtime.getURL("icons/icon48.png"),
       languages: allLanguages,
       currentLanguage: "zh",
+      // setupLanguageListener 返回的解除函数，卸载时调用
+      languageListenerRemover: null,
       t,
       getLanguageDisplayName,
       settings: normalizeGeneralSettings(),
       blacklistText: "",
       history: [],
+      // 历史读取完成前不显示空态
+      historyLoaded: false,
       saveToast: "",
       saveToastTimer: null,
     };
   },
   computed: {
     tabs() {
+      // 读取 currentLanguage 建立依赖：切换界面语言后导航标签即时刷新
+      void this.currentLanguage;
       return [
         { id: "provider", label: this.t("settings.providerConfig"), icon: NAV_ICONS.provider },
         { id: "general", label: this.t("settings.generalSettings"), icon: NAV_ICONS.general },
@@ -364,9 +438,18 @@ export default {
       ];
     },
     triggerOptions() {
+      // 同上：随界面语言刷新
+      void this.currentLanguage;
       return [
         { value: "icon", label: this.t("settings.selection.showIcon") },
         { value: "instant", label: this.t("settings.selection.instantTranslate") },
+      ];
+    },
+    styleOptions() {
+      void this.currentLanguage;
+      return [
+        { value: "faithful", label: this.t("settings.style.faithful") },
+        { value: "colloquial", label: this.t("settings.style.colloquial") },
       ];
     },
     languageOptions() {
@@ -382,10 +465,21 @@ export default {
     activeTab(val) {
       if (val === "history") this.loadHistory();
     },
+    // <html lang> 与 <title> 跟随界面语言；index.html 里的只是挂载前的占位
+    currentLanguage: {
+      immediate: true,
+      handler() {
+        this.applyDocumentLocale();
+      },
+    },
   },
   async mounted() {
     await this.initI18nLanguage();
     await this.loadSettings();
+  },
+  beforeUnmount() {
+    if (this.saveToastTimer) clearTimeout(this.saveToastTimer);
+    if (this.languageListenerRemover) this.languageListenerRemover();
   },
   methods: {
     showSaveToast(msg) {
@@ -394,6 +488,11 @@ export default {
       this.saveToastTimer = setTimeout(() => {
         this.saveToast = "";
       }, 2000);
+    },
+
+    applyDocumentLocale() {
+      document.documentElement.lang = this.currentLanguage === "en" ? "en" : "zh-CN";
+      document.title = this.t("settings.title");
     },
 
     async initI18nLanguage() {
@@ -407,9 +506,9 @@ export default {
     },
 
     setupLanguageListener() {
-      setupLanguageListener((newLanguage) => {
-        this.currentLanguage = newLanguage;
-        this.$forceUpdate();
+      // setupLanguageListener 返回解除函数，卸载时移除，避免重复注册
+      this.languageListenerRemover = setupLanguageListener((newLanguage) => {
+        this.currentLanguage = newLanguage || "zh";
       });
     },
 
@@ -435,11 +534,17 @@ export default {
 
     async saveSettings() {
       try {
-        this.settings = normalizeGeneralSettings({
+        // 「最近使用」由弹窗与划词弹窗写入：回写前读一次最新值，不用页面加载时的旧值覆盖它
+        const stored = await chrome.storage.sync.get(["general"]);
+        const latest = normalizeGeneralSettings(stored.general || {});
+        const next = normalizeGeneralSettings({
           ...this.settings,
+          lastSourceLang: latest.lastSourceLang,
+          lastTargetLang: latest.lastTargetLang,
           domainBlacklist: parseBlacklistInput(this.blacklistText),
         });
-        await chrome.storage.sync.set({ general: this.settings });
+        await chrome.storage.sync.set({ general: next });
+        this.settings = next;
         this.showSaveToast();
       } catch (error) {
         console.error("保存设置失败:", error);
@@ -458,23 +563,37 @@ export default {
       } catch (e) {
         console.error(e);
         this.history = [];
+      } finally {
+        this.historyLoaded = true;
       }
     },
 
     async clearHistory() {
       if (!confirm(this.t("settings.history.clearConfirm"))) return;
-      await clearTranslationHistory();
-      this.history = [];
-      this.showSaveToast(this.t("settings.history.cleared"));
+      try {
+        await clearTranslationHistory();
+        this.history = [];
+        this.showSaveToast(this.t("settings.history.cleared"));
+      } catch (error) {
+        console.error("clearHistory failed:", error);
+        this.showSaveToast(this.t("settings.history.clearFailed"));
+      }
     },
 
+    // 时间按界面语言格式化
     formatTime(ts) {
       if (!ts) return "";
       try {
-        return new Date(ts).toLocaleString();
+        const locale = this.currentLanguage === "en" ? "en-US" : "zh-CN";
+        return new Date(ts).toLocaleString(locale);
       } catch {
         return "";
       }
+    },
+
+    // 历史记录里的语言显示本地化名称，不露出语言代码
+    historyLangLabel(code) {
+      return code ? getLanguageDisplayName(code) : "?";
     },
   },
 };
