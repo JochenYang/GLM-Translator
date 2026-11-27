@@ -1,5 +1,8 @@
 import { createApp } from "vue";
 import Popup from "./Popup.vue";
 import "../assets/tailwind.css";
+import { applyThemeEarly, initTheme } from "../utils/theme";
 
-createApp(Popup).mount("#app");
+// 先用本地镜像上色，再读 storage 校正；读取失败也要挂载
+applyThemeEarly();
+initTheme().finally(() => createApp(Popup).mount("#app"));

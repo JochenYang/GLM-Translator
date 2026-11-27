@@ -5,6 +5,60 @@ All notable changes to GLM Translator are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.9.0] - 2026-11-27
+
+### Added
+
+- **Dark theme**: follows the system preference by default; a button in the
+  Settings header switches between light and dark, remembers the choice and
+  keeps the popup and Settings in sync. The design system (near-black primary,
+  pill controls, 16px panels, one floating shadow) is driven by theme tokens.
+- **Theme-aware selectors**: a custom `SelectMenu` component (grouped options,
+  arrow-key navigation, Esc to close) replaces native selects so option panels
+  follow the theme.
+- **Popup model submenu**: a provider with several preset models opens an
+  in-place submenu from the engine menu; choosing a model updates that
+  provider's saved configuration through the same save path as Settings.
+- **Settings confirmations and details**: clearing history asks for
+  confirmation in a page dialog; history rows expand to the full text; About
+  lists shortcuts and privacy notes.
+- **Minimum Chrome version 111** declared in the manifest (`oklch()` and
+  `color-mix()` are required for the theme).
+
+### Changed
+
+- **Popup redesigned** at 480px: a direction bar for source and target
+  languages, an engine trigger that shows the model in use, a source panel with
+  a visible border and a resize handle, and a result panel labelled with the
+  target language. The height adapts between 420px and 600px and scrolls as a
+  whole instead of nesting a scrollbar inside the result panel.
+- **Settings redesigned**: pill tabs; Translation service is a master–detail
+  layout with saved configurations and a grouped provider list on the left and
+  the configuration card on the right; general settings are rows with switches,
+  segmented controls and option cards.
+- **Custom API form**: the Base URL sits above the API key and the model comes
+  last; the URL field is labelled "Base URL". Placeholders explain how to find
+  a model ID instead of naming a specific model.
+- **Saved keys are never echoed**: the API key input stays empty and shows a
+  "Set" badge; testing and saving fall back to the key stored on this device.
+- **Copyright year** follows the current year instead of being hard-coded.
+- **Input borders** are visibly grey instead of hairline, so editable areas are
+  recognisable.
+
+### Fixed
+
+- Choosing a model for a provider other than the current one no longer writes
+  the model to the current provider's configuration.
+- Clicking the engine that is already selected no longer re-translates.
+- Keyboard: popup menus use a single tab stop, Esc returns focus to the
+  trigger, and inputs and menu options show a visible focus ring.
+- Extension pages use the design font; the platform's default 12px body font no
+  longer overrides it.
+
+### Removed
+
+- The "show all / recommended providers" toggle; the grouped list replaces it.
+
 ## [1.8.0] - 2026-11-26
 
 ### Added

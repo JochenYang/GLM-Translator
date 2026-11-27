@@ -1,188 +1,418 @@
 <template>
-  <div
-    class="shell"
+  <main
+    ref="popupRootEl"
+    class="popup-root"
+    aria-label="GLM Translator"
     @paste="onPaste"
-    @dragover.prevent="dragOver = true"
-    @dragleave.prevent="dragOver = false"
+    @dragover.prevent
     @drop.prevent="onDrop"
   >
-    <header class="topbar">
-      <div class="brand">
-        <img class="brand-logo" :src="logoUrl" alt="GLM Translator" />
-        <span class="brand-name">GLM</span>
+    <div class="toast-region" role="status">
+      <div v-if="toast" class="toast" :class="{ 'toast-danger': toast.kind === 'danger' }">
+        <span class="toast-icon">
+          <svg v-if="toast.kind === 'danger'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="10"></circle>
+            <path d="m15 9-6 6"></path>
+            <path d="m9 9 6 6"></path>
+          </svg>
+          <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="10"></circle>
+            <path d="m9 12 2 2 4-4"></path>
+          </svg>
+        </span>
+        <span class="toast-title">{{ toast.message }}</span>
       </div>
-      <label class="sr-only" for="engine-select">{{ translate("popup.engineLabel") }}</label>
-      <img
-        v-if="currentProvider === 'bilibili'"
-        class="engine-logo"
-        :src="bilibiliLogo"
-        alt=""
-      />
-      <select
-        id="engine-select"
-        v-model="currentProvider"
-        class="engine-select"
-        :disabled="!!pastedImage"
-        @change="onEngineChange"
-      >
-        <option v-if="unconfiguredProvider" :value="unconfiguredProvider" disabled>
-          {{ engineDisplayName(unconfiguredProvider) }} — {{ translate("popup.engineNeedsConfig") }}
-        </option>
-        <option v-for="engine in engineOptions" :key="engine.id" :value="engine.id">
-          {{ engine.name }}
-        </option>
-      </select>
+    </div>
+
+    <header class="flex h-8 items-center gap-1.5">
+      <div class="flex shrink-0 items-center gap-2 text-gt-text">
+        <img class="h-5 w-5 rounded-[5px]" :src="logoUrl" alt="" />
+        <span class="whitespace-nowrap text-sm font-medium">GLM <span class="font-normal text-gt-text-3">Translator</span></span>
+      </div>
+      <span class="min-w-0 flex-1"></span>
+      <div ref="engineWrap" class="relative min-w-0">
+        <button
+          ref="engineTrigger"
+          type="button"
+          class="engine-trigger"
+          :disabled="!!pastedImage"
+          :title="engineTitle"
+          aria-haspopup="listbox"
+          :aria-expanded="engineMenuOpen && !engineMenuClosing ? 'true' : 'false'"
+          :aria-controls="engineMenuOpen ? 'engine-menu' : undefined"
+          @click="engineMenuOpen ? closeEngineMenu() : openEngineMenu()"
+          @keydown="onEngineTriggerKeydown"
+        >
+          <img v-if="engineLogo" :src="engineLogo" alt="" />
+          <span class="flex min-w-0 items-baseline gap-1.5 whitespace-nowrap">
+            <span class="trigger-name">{{ engineName }}</span>
+            <span v-if="engineModelText" class="trigger-model" :class="{ 'is-state': !engineConfigured }">{{ engineModelText }}</span>
+          </span>
+          <svg class="chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m6 9 6 6 6-6"></path>
+          </svg>
+        </button>
+
+        <ul
+          v-if="engineMenuOpen"
+          id="engine-menu"
+          ref="engineMenuEl"
+          class="menu right-0 top-full mt-2 min-w-[248px] max-h-[304px]"
+          :class="{ 'menu-closing': engineMenuClosing }"
+          role="listbox"
+          :aria-label="translate('popup.engineLabel')"
+          @animationend="finishEngineMenuClose"
+          @keydown="onEngineMenuKeydown"
+        >
+          <template v-for="entry in engineMenuEntries" :key="entry.key">
+            <li v-if="entry.group" class="menu-group" role="presentation">{{ entry.group }}</li>
+            <li v-else role="presentation">
+              <button
+                type="button"
+                role="option"
+                class="menu-item"
+                :aria-selected="entry.row.selected ? 'true' : 'false'"
+                :tabindex="entry.row.id === engineActiveId ? 0 : -1"
+                :data-engine="entry.row.id"
+                @click="chooseEngineRow(entry.row)"
+              >
+                <img v-if="entry.row.logo" class="h-[18px] w-[18px] shrink-0 rounded" :src="entry.row.logo" alt="" />
+                <span class="flex min-w-0 flex-1 items-baseline gap-1.5 overflow-hidden whitespace-nowrap">
+                  <span class="min-w-0 truncate font-medium">{{ entry.row.name }}</span>
+                  <span v-if="entry.row.meta" class="min-w-0 truncate text-xs font-normal text-gt-text-3">{{ entry.row.meta }}</span>
+                </span>
+                <span v-if="entry.row.badge" class="badge">{{ entry.row.badge }}</span>
+                <span
+                  v-if="entry.row.hasModels"
+                  class="-ml-1 -mr-2 inline-grid w-7 self-stretch place-items-center rounded-md text-gt-text-3 transition-colors duration-100 hover:bg-gt-chip"
+                  :title="translate('menu.models')"
+                  :data-more="entry.row.id"
+                  @click.stop="openModelMenu(entry.row.id)"
+                >
+                  <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="m9 18 6-6-6-6"></path>
+                  </svg>
+                </span>
+                <svg v-if="entry.row.selected" class="menu-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M20 6 9 17l-5-5"></path>
+                </svg>
+              </button>
+            </li>
+          </template>
+        </ul>
+
+        <ul
+          v-if="modelMenuOpen"
+          id="model-menu"
+          ref="modelMenuEl"
+          class="menu z-50 max-h-[304px]"
+          :class="{ 'menu-closing': modelMenuClosing }"
+          :style="modelMenuStyle"
+          role="listbox"
+          :aria-label="translate('menu.models')"
+          @animationend="finishModelMenuClose"
+          @keydown="onModelMenuKeydown"
+        >
+          <li role="presentation">
+            <button type="button" class="menu-item text-gt-text-2" tabindex="-1" @click="closeModelMenu()">
+              <svg class="-ml-1 h-4 w-4 rotate-180" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="m9 18 6-6-6-6"></path>
+              </svg>
+              <span class="truncate font-medium">{{ modelMenuTitle }}</span>
+            </button>
+          </li>
+          <li class="menu-group" role="presentation">{{ translate("menu.models") }}</li>
+          <li v-for="item in modelMenuItems" :key="item.key" role="presentation">
+            <button
+              type="button"
+              role="option"
+              class="menu-item"
+              :aria-selected="item.selected ? 'true' : 'false'"
+              :tabindex="item.key === modelActiveKey ? 0 : -1"
+              :data-model="item.key"
+              @click="chooseModel(item)"
+            >
+              <span class="min-w-0 flex-1 truncate font-medium">{{ item.label }}</span>
+              <svg v-if="item.selected" class="menu-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M20 6 9 17l-5-5"></path>
+              </svg>
+            </button>
+          </li>
+        </ul>
+      </div>
+
       <button
         type="button"
-        class="icon-btn"
+        class="btn-icon"
         @click="openSettings"
         :title="translate('popup.settings')"
         :aria-label="translate('popup.settings')"
       >
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+        <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"></path>
           <circle cx="12" cy="12" r="3"></circle>
-          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1 1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
         </svg>
       </button>
     </header>
 
-    <div class="engine-line">
-      <span class="hint">{{ translate("popup.engineLabel") }}: {{ activeEngineLabel }}</span>
+    <div v-if="pastedImage" class="alert alert-info mt-2 items-center" role="status">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="12" cy="12" r="10"></circle>
+        <path d="M12 16v-4"></path>
+        <path d="M12 8h.01"></path>
+      </svg>
+      <span class="min-w-0 flex-1">{{ translate("popup.imageEngineFixed") }}</span>
     </div>
-    <p v-if="pastedImage" class="hint warn engine-note">{{ translate("popup.imageEngineFixed") }}</p>
-    <p v-else-if="engineHint" class="hint warn engine-note">
-      {{ engineHint }}
+    <div v-else-if="engineHint" class="alert alert-warning mt-2 items-center" role="alert">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"></path>
+        <path d="M12 9v4"></path>
+        <path d="M12 17h.01"></path>
+      </svg>
+      <span class="min-w-0 flex-1">{{ engineHint }}</span>
       <button
         v-if="engineHintKey === 'popup.engineNeedsConfig'"
         type="button"
-        class="text-btn"
+        class="btn btn-secondary btn-xs shrink-0"
         @click="openSettings"
       >
         {{ translate("popup.goToSettings") }}
       </button>
-    </p>
+    </div>
 
-    <div class="langbar">
-      <select
-        v-model="sourceLang"
-        class="lang"
-        :aria-label="translate('popup.sourceLanguage')"
-        @change="onSourceLangChange"
-      >
-        <option value="auto">{{ translate("lang.auto") }}</option>
-        <optgroup :label="translate('lang.common')">
-          <option v-for="code in commonLanguages" :key="'s'+code" :value="code">{{ getLanguageDisplayName(code) }}</option>
-        </optgroup>
-        <optgroup :label="translate('lang.all')">
-          <option v-for="code in otherLanguages" :key="'sa'+code" :value="code">{{ getLanguageDisplayName(code) }}</option>
-        </optgroup>
-      </select>
+    <div class="direction">
+      <div class="min-w-0">
+        <SelectMenu
+          v-model="sourceLang"
+          :options="sourceLangOptions"
+          :label="translate('popup.sourceLanguage')"
+          size="sm"
+          trigger-class="lang-trigger"
+          hide-chevron
+          @change="onSourceLangChange"
+        >
+          <template #value>
+            <span class="flex w-full min-w-0 flex-col items-start gap-px text-left">
+              <span class="lang-role">
+                <span class="shrink-0">{{ translate("popup.sourceLanguage") }}</span>
+                <span v-if="detectedLabel && !pastedImage" class="min-w-0 truncate font-normal">· {{ detectedLabel }}</span>
+              </span>
+              <span class="lang-value">
+                <span class="min-w-0 truncate">{{ sourceLangName }}</span>
+                <svg class="chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="m6 9 6 6 6-6"></path>
+                </svg>
+              </span>
+            </span>
+          </template>
+        </SelectMenu>
+      </div>
       <button
         type="button"
-        class="swap"
-        @click="switchLanguages"
+        class="swap-btn"
+        @click="onSwapClick"
         :title="translate('popup.switchLanguages')"
         :aria-label="translate('popup.switchLanguages')"
       >
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-          <path d="M8 3L4 7L8 11"></path>
-          <path d="M4 7H20"></path>
-          <path d="M16 21L20 17L16 13"></path>
-          <path d="M20 17H4"></path>
+        <svg :class="{ flipped: swapFlipped }" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="m16 3 4 4-4 4"></path>
+          <path d="M20 7H4"></path>
+          <path d="m8 21-4-4 4-4"></path>
+          <path d="M4 17h16"></path>
         </svg>
       </button>
-      <select
-        v-model="targetLang"
-        class="lang"
-        :aria-label="translate('popup.targetLanguage')"
-        @change="onTargetLangChange"
-      >
-        <optgroup :label="translate('lang.common')">
-          <option v-for="code in commonLanguages" :key="'t'+code" :value="code">{{ getLanguageDisplayName(code) }}</option>
-        </optgroup>
-        <optgroup :label="translate('lang.all')">
-          <option v-for="code in otherLanguages" :key="'ta'+code" :value="code">{{ getLanguageDisplayName(code) }}</option>
-        </optgroup>
-      </select>
-      <span v-if="detectedLabel" class="detected">{{ detectedLabel }}</span>
+      <div class="lang-target min-w-0">
+        <SelectMenu
+          v-model="targetLang"
+          :options="targetLangOptions"
+          :label="translate('popup.targetLanguage')"
+          size="sm"
+          trigger-class="lang-trigger"
+          hide-chevron
+          @change="onTargetLangChange"
+        >
+          <template #value>
+            <span class="flex w-full min-w-0 flex-col items-end gap-px text-right">
+              <span class="lang-role">
+                <span class="shrink-0">{{ translate("popup.targetLanguage") }}</span>
+              </span>
+              <span class="lang-value">
+                <span class="min-w-0 truncate">{{ targetLangName }}</span>
+                <svg class="chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="m6 9 6 6 6-6"></path>
+                </svg>
+              </span>
+            </span>
+          </template>
+        </SelectMenu>
+      </div>
     </div>
 
-    <section class="panel" :class="{ over: dragOver }">
-      <div class="panel-label">
-        <span>{{ translate("popup.sourceLabel") }}</span>
-        <button type="button" class="text-btn" @click="fileInput?.click()">{{ translate("popup.pickImage") }}</button>
-        <input ref="fileInput" class="file" type="file" accept="image/*" @change="onFile" />
-      </div>
+    <section
+      class="panel panel-input"
+      :class="{ 'is-dragover': dragOver }"
+      @dragover.prevent="dragOver = true"
+      @dragleave.prevent="dragOver = false"
+    >
+      <header class="panel-head">
+        <span class="eyebrow">{{ translate("popup.sourceLabel") }}</span>
+        <div class="panel-head-actions">
+          <!-- 字数放在标题行：底部页脚的右下角留给输入框的拖拽把手，两者不叠在同一列 -->
+          <span
+            v-if="!pastedImage"
+            class="mr-1 text-xs tabular-nums text-gt-text-3"
+            :aria-label="translate('popup.charCount')"
+            :title="translate('popup.charCount')"
+          >{{ inputText.length }}</span>
+          <button
+            v-if="!pastedImage && inputText.trim()"
+            type="button"
+            class="btn-icon btn-icon-sm"
+            @click="copySource"
+            :title="translate('popup.copySource')"
+            :aria-label="translate('popup.copySource')"
+          >
+            <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect width="14" height="14" x="8" y="8" rx="2" ry="2"></rect>
+              <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path>
+            </svg>
+          </button>
+          <button type="button" class="btn btn-ghost btn-xs" @click="fileInput?.click()">
+            <svg class="h-3 w-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect width="18" height="18" x="3" y="3" rx="2" ry="2"></rect>
+              <circle cx="9" cy="9" r="2"></circle>
+              <path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"></path>
+            </svg>
+            <span>{{ translate("popup.pickImage") }}</span>
+          </button>
+          <input ref="fileInput" class="hidden" type="file" accept="image/*" tabindex="-1" aria-hidden="true" @change="onFile" />
+        </div>
+      </header>
       <div v-if="pastedImage" class="shot">
         <img :src="pastedImage" alt="" />
-        <button type="button" class="text-btn" @click="clearImage">{{ translate("popup.clearImage") }}</button>
+        <button type="button" class="shot-clear" @click="clearImage">
+          <svg class="h-3 w-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M18 6 6 18"></path>
+            <path d="m6 6 12 12"></path>
+          </svg>
+          <span>{{ translate("popup.clearImage") }}</span>
+        </button>
       </div>
       <textarea
         v-else
+        ref="inputTextarea"
         v-model="inputText"
         class="source"
+        rows="2"
+        spellcheck="false"
         :placeholder="translate('popup.inputPlaceholder')"
         @input="handleInput"
-        ref="inputTextarea"
       ></textarea>
-      <div class="panel-foot">
+      <footer class="panel-foot">
         <span>{{ pastedImage ? translate("popup.imageNote") : translate("popup.pasteHint") }}</span>
-        <span v-if="!pastedImage">{{ inputText.length }}</span>
-      </div>
+      </footer>
     </section>
 
-    <section class="panel result">
-      <div class="panel-label">
-        <span>{{ translate("popup.resultLabel") }}</span>
-        <span v-if="status === 'loading'" class="hint">{{ progressText }}</span>
-      </div>
-      <div class="result-body" ref="resultArea" aria-live="polite">
-        <div v-if="status === 'loading' && !translatedText" class="loading-state">
-          <div class="loading-spinner" aria-hidden="true"></div>
+    <section class="panel">
+      <header class="panel-head">
+        <span class="eyebrow">
+          <span>{{ translate("popup.resultFor") }}</span>
+          <b class="text-sm font-medium text-gt-text">{{ targetLangName }}</b>
+        </span>
+        <div class="panel-head-actions">
+          <button
+            v-if="translatedText"
+            type="button"
+            class="btn-icon btn-icon-sm"
+            @click="copyTranslation"
+            :title="translate('popup.copyTranslation')"
+            :aria-label="translate('popup.copyTranslation')"
+          >
+            <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect width="14" height="14" x="8" y="8" rx="2" ry="2"></rect>
+              <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path>
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <template v-if="status === 'loading'">
+        <div class="progress">
+          <span class="spinner" aria-hidden="true"></span>
           <span>{{ progressText }}</span>
         </div>
-        <div v-else-if="status === 'error'" class="notice notice-danger result-error" role="alert">
-          {{ errorMessage }}
-        </div>
-        <div v-else-if="translatedText" class="result-text">{{ translatedText }}</div>
-        <div v-else class="empty-result">
-          {{ translate(cancelled ? "popup.status.cancelled" : "popup.emptyResult") }}
-        </div>
-      </div>
-      <div v-if="status === 'loading'" class="panel-foot">
-        <span></span>
-        <button type="button" class="text-btn" @click="cancelTranslation">{{ translate("popup.cancel") }}</button>
-      </div>
-      <div v-else-if="status === 'error' && retryAvailable()" class="panel-foot">
-        <span></span>
-        <button type="button" class="text-btn" @click="retryTranslation">{{ translate("popup.retry") }}</button>
-      </div>
-      <div v-else-if="translatedText" class="panel-foot">
-        <span></span>
-        <button
-          type="button"
-          class="icon-btn"
-          @click="copyTranslation"
-          :title="translate('popup.copyTranslation')"
-          :aria-label="translate('popup.copyTranslation')"
+        <div
+          v-if="progressTotal > 1"
+          class="progress-bar"
+          role="progressbar"
+          aria-valuemin="0"
+          aria-valuemax="100"
+          :aria-valuenow="progressPercent"
+          :aria-label="translate('popup.translating')"
         >
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-            <rect x="9" y="9" width="13" height="13" rx="2"></rect>
-            <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
-          </svg>
-        </button>
-      </div>
-    </section>
+          <i :style="{ width: `${progressPercent}%` }"></i>
+        </div>
+      </template>
 
-    <div
-      v-if="toast"
-      class="fixed left-1/2 top-4 -translate-x-1/2 px-3 py-1.5 shadow-sm"
-      :class="toast.kind === 'success' ? 'notice-success' : 'notice-danger'"
-      role="status"
-    >
-      {{ toast.message }}
-    </div>
-  </div>
+      <!-- 两块面板高度各自独立；内容超出弹窗上限时由根容器整体滚动（见 .popup-root） -->
+      <div class="result" aria-live="polite">
+        <div
+          v-if="status === 'loading' && !translatedText && progressTotal > 1"
+          class="skeleton"
+          aria-hidden="true"
+        >
+          <span></span>
+          <span></span>
+          <span></span>
+        </div>
+        <template v-else-if="status === 'loading'">
+          <span>{{ translatedText }}</span>
+          <span class="caret" aria-hidden="true"></span>
+        </template>
+        <div v-else-if="status === 'error'" class="alert alert-danger" role="alert">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="10"></circle>
+            <path d="m15 9-6 6"></path>
+            <path d="m9 9 6 6"></path>
+          </svg>
+          <span class="min-w-0 flex-1">
+            <span class="block font-medium">{{ translate("popup.translationFailed") }}</span>
+            <span v-if="errorDetail" class="mt-0.5 block text-gt-text-2 [overflow-wrap:anywhere]">{{ errorDetail }}</span>
+          </span>
+          <button
+            v-if="retryAvailable()"
+            type="button"
+            class="btn btn-secondary btn-xs shrink-0"
+            @click="retryTranslation"
+          >
+            {{ translate("popup.retry") }}
+          </button>
+        </div>
+        <template v-else-if="translatedText">{{ translatedText }}</template>
+        <div v-else class="result-empty">
+          <svg v-if="cancelled" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="10"></circle>
+            <path d="M12 16v-4"></path>
+            <path d="M12 8h.01"></path>
+          </svg>
+          <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m5 8 6 6"></path>
+            <path d="m4 14 6-6 2-3"></path>
+            <path d="M2 5h12"></path>
+            <path d="M7 2h1"></path>
+            <path d="m22 22-5-10-5 10"></path>
+            <path d="M14 18h6"></path>
+          </svg>
+          <span>{{ translate(cancelled ? "popup.status.cancelled" : "popup.emptyResult") }}</span>
+        </div>
+      </div>
+
+      <footer v-if="status === 'loading'" class="panel-foot">
+        <span></span>
+        <button type="button" class="btn btn-ghost btn-xs" @click="cancelTranslation">{{ translate("popup.cancel") }}</button>
+      </footer>
+    </section>
+  </main>
 </template>
 <script>
 import { ref, computed, onMounted, onUnmounted, watch, nextTick } from "vue";
@@ -200,11 +430,13 @@ import {
   loadApiConfigs,
   saveApiConfigs,
 } from "../utils/secureStorage.js";
-import { getProviderConfig, getRecommendedProviders } from "../config/providers.js";
+import { getAllProviders, getProviderConfig, getRecommendedProviders } from "../config/providers.js";
+import SelectMenu from "../components/SelectMenu.vue";
 import {
   classifyMessagingError,
   MESSAGING_ERROR_KIND,
 } from "../utils/messagingErrors.js";
+import { pickActiveConfigId } from "../utils/providerConfigs.js";
 
 // 翻译状态机：加载、成功、错误分开展示，不再往译文里写占位文案或靠字符串前缀判断
 const STATUS = { IDLE: "idle", LOADING: "loading", SUCCESS: "success", ERROR: "error" };
@@ -212,6 +444,11 @@ const STATUS = { IDLE: "idle", LOADING: "loading", SUCCESS: "success", ERROR: "e
 // 新增免 Key 引擎只需在 providers.js 登记，不必在这里再补一份
 const KEYLESS_PROVIDER_IDS = getRecommendedProviders()
   .filter((provider) => provider.noApiKeyRequired)
+  .map((provider) => provider.id);
+// 需要 Key 的引擎也全部出现在下拉里（按 providers.js 的登记顺序）：未配置的带徽章，
+// 点了只进入「需要先配置」提示，不切换
+const KEYED_PROVIDER_IDS = getAllProviders()
+  .filter((provider) => !provider.noApiKeyRequired)
   .map((provider) => provider.id);
 // B 站图片接口对 data URL 的长度上限
 const MAX_IMAGE_URL_LEN = 8_000_000;
@@ -232,6 +469,8 @@ let imagePickSeq = 0;
 
 export default {
   name: "Popup",
+  // 普通 <script> 的 setup() 返回值不会被当作组件解析，SelectMenu 必须在这里注册
+  components: { SelectMenu },
   setup() {
     const sourceLang = ref("auto");
     const targetLang = ref("zh");
@@ -244,9 +483,24 @@ export default {
     const progressTotal = ref(0);
     const inputTextarea = ref(null);
     const resultArea = ref(null);
+    // 弹窗整体是滚动容器：译文增长时滚到最新一行，用户已经上滚查看时不抢
+    const popupRootEl = ref(null);
+    watch(translatedText, async () => {
+      const el = popupRootEl.value;
+      const nearBottom = el
+        ? el.scrollHeight - el.scrollTop - el.clientHeight < 80
+        : true;
+      await nextTick();
+      if (el && nearBottom && el.scrollHeight > el.clientHeight) {
+        el.scrollTop = el.scrollHeight;
+      }
+    });
     const fileInput = ref(null);
     const pastedImage = ref("");
     const dragOver = ref(false);
+    // 菜单里的单停靠点：只有活动项 tabindex=0、其余 -1，Tab 才能直接离开菜单
+    const engineActiveId = ref("");
+    const modelActiveKey = ref("");
     const currentLanguage = ref("zh");
     const forceUpdateKey = ref(0); // 语言变化时自增，让依赖 t() 的计算属性重新求值
     const detectedCode = ref(null);
@@ -255,6 +509,18 @@ export default {
     const selectedApiId = ref(null);
     const engineHintKey = ref("");
     const toast = ref(null);
+    // 引擎下拉与模型二级菜单的纯界面状态；选中引擎仍只走 currentProvider + onEngineChange
+    const engineMenuOpen = ref(false);
+    const engineMenuClosing = ref(false);
+    const modelMenuOpen = ref(false);
+    const modelMenuClosing = ref(false);
+    const modelMenuProvider = ref("");
+    const modelMenuStyle = ref({});
+    const engineWrap = ref(null);
+    const engineTrigger = ref(null);
+    const engineMenuEl = ref(null);
+    const modelMenuEl = ref(null);
+    const swapFlipped = ref(false);
     let previousSelection = "microsoft"; // 切换失败时回退到的下拉值
     let resizeObserverRef = null; // ResizeObserver 引用，用于 onUnmounted 断开
     let mountTimer = null;
@@ -266,6 +532,22 @@ export default {
 
     const logoUrl = chrome.runtime.getURL("icons/icon48.png");
     const bilibiliLogo = chrome.runtime.getURL("icons/bilibili.svg");
+    // 引擎图标：与设置页 ProviderSetup.getProviderLogo 的映射保持一致
+    const PROVIDER_LOGOS = {
+      glm: chrome.runtime.getURL("icons/zhipuAI.png"),
+      volcengine: chrome.runtime.getURL("icons/huoshanyinqin.png"),
+      siliconflow: chrome.runtime.getURL("icons/siliconflow.png"),
+      hunyuan: chrome.runtime.getURL("icons/tengxunhunyuan.png"),
+      tongyi: chrome.runtime.getURL("icons/tongyiqianwen.png"),
+      deepseek: chrome.runtime.getURL("icons/deepseek.png"),
+      youdao: chrome.runtime.getURL("icons/youdao.png"),
+      microsoft: chrome.runtime.getURL("icons/microsoft.png"),
+      google: chrome.runtime.getURL("icons/google.png"),
+      transmart: chrome.runtime.getURL("icons/transmart.png"),
+      bilibili: bilibiliLogo,
+      custom: chrome.runtime.getURL("icons/custom.png"),
+    };
+    const providerLogo = (providerId) => PROVIDER_LOGOS[providerId] || "";
 
     // 响应式的 t()：读取 forceUpdateKey 建立依赖，语言变化后模板与计算属性随之更新
     const translate = (key, params = {}) => {
@@ -315,6 +597,64 @@ export default {
         });
       }
       return translate("popup.translating");
+    });
+
+    // ─── 仅用于展示的计算属性 ─────────────────────────────────
+    // 分段进度：后台在第 n/total 段开始前广播 n，进度条按 n/total 显示（与设计稿一致）
+    const progressPercent = computed(() => {
+      if (progressTotal.value <= 0) return 0;
+      return Math.min(100, Math.round((progressCurrent.value / progressTotal.value) * 100));
+    });
+
+    // errorMessage 自带「翻译失败:」前缀（见 describeTranslationError）；拆出原始信息放到错误标题下方
+    const errorDetail = computed(() => {
+      forceUpdateKey.value;
+      const message = errorMessage.value;
+      const prefix = `${translate("popup.translationFailed")}:`;
+      if (message.startsWith(prefix)) return message.slice(prefix.length).trim();
+      if (message === translate("popup.translationFailedUnknown")) {
+        return translate("error.unknown");
+      }
+      return message;
+    });
+
+    const languageOption = (code, groupLabel = "") => ({
+      value: code,
+      label: getLanguageDisplayName(code),
+      groupLabel,
+    });
+    // 源语言：首项自动检测，其后「常用语言」「所有语言」两组，分组标题只标在每组第一项
+    const sourceLangOptions = computed(() => {
+      forceUpdateKey.value;
+      return [
+        languageOption("auto"),
+        ...commonLanguages.value.map((code, index) =>
+          languageOption(code, index === 0 ? translate("lang.common") : "")
+        ),
+        ...otherLanguages.value.map((code, index) =>
+          languageOption(code, index === 0 ? translate("lang.all") : "")
+        ),
+      ];
+    });
+    // 目标语言不含自动检测
+    const targetLangOptions = computed(() => {
+      forceUpdateKey.value;
+      return [
+        ...commonLanguages.value.map((code, index) =>
+          languageOption(code, index === 0 ? translate("lang.common") : "")
+        ),
+        ...otherLanguages.value.map((code, index) =>
+          languageOption(code, index === 0 ? translate("lang.all") : "")
+        ),
+      ];
+    });
+    const sourceLangName = computed(() => {
+      forceUpdateKey.value;
+      return getLanguageDisplayName(sourceLang.value);
+    });
+    const targetLangName = computed(() => {
+      forceUpdateKey.value;
+      return getLanguageDisplayName(targetLang.value);
     });
 
     // ─── 引擎与模型 ──────────────────────────────────────────
@@ -394,6 +734,124 @@ export default {
       engineHintKey.value ? translate(engineHintKey.value) : ""
     );
 
+    // ─── 引擎触发器与下拉的展示数据 ────────────────────────────
+    // 当前选项对应的厂商 id：免 Key 引擎的选项 id 就是厂商 id，需要 Key 的引擎选项 id 是已保存配置的 id
+    const currentProviderId = computed(() => {
+      const id = currentProvider.value;
+      if (getProviderConfig(id)) return id;
+      return savedApisForEngines.value.find((api) => api.id === id)?.provider || id;
+    });
+
+    const providerConfigs = (providerId) =>
+      savedApisForEngines.value.filter((api) => api.provider === providerId);
+
+    // 某个厂商当前生效的配置：先找正在使用的选项，再找存储里选中的，最后取第一条。
+    // list 默认取界面里的配置；写入存储前要传刚读出的最新列表，避免用过期界面状态下手。
+    // 纯函数内部会先收窄到该厂商——全量列表里直接找会命中另一个正在使用的引擎
+    const activeConfigId = (providerId, list = providerConfigs(providerId)) =>
+      pickActiveConfigId(list, providerId, [
+        currentProvider.value,
+        selectedApiId.value,
+      ]);
+
+    // 该厂商当前生效的模型：免 Key 引擎取 keylessModel，需要 Key 的引擎取生效配置的 model
+    const currentModelId = (providerId) => {
+      if (getProviderConfig(providerId)?.noApiKeyRequired) {
+        return keylessModel(providerId);
+      }
+      const active = providerConfigs(providerId).find(
+        (api) => api.id === activeConfigId(providerId)
+      );
+      return active?.model || "";
+    };
+
+    const engineLogo = computed(() => providerLogo(currentProviderId.value));
+
+    const engineName = computed(() => {
+      forceUpdateKey.value;
+      return engineDisplayName(currentProviderId.value);
+    });
+
+    // unconfiguredProvider 非空 = 当前引擎需要 Key 但没有已保存配置
+    const engineConfigured = computed(() => !unconfiguredProvider.value);
+
+    // 触发器副文字：已配置显示模型名（与引擎名相同时不显示），未配置显示状态文案
+    const engineModelText = computed(() => {
+      forceUpdateKey.value;
+      if (!engineConfigured.value) return translate("provider.notConfigured");
+      const label = modelDisplayName(currentProviderId.value, currentModelId(currentProviderId.value));
+      return label && label !== engineName.value ? label : "";
+    });
+
+    const engineTitle = computed(() =>
+      [engineName.value, engineModelText.value].filter(Boolean).join(" · ")
+    );
+
+    // 下拉里的一行：免 Key 显示「无需 API Key」，已配置显示模型，未配置显示计费说明并带「未配置」徽章
+    const engineRow = (providerId) => {
+      forceUpdateKey.value;
+      const preset = getProviderConfig(providerId);
+      const keyless = Boolean(preset?.noApiKeyRequired);
+      const configured = keyless || providerConfigs(providerId).length > 0;
+      let meta;
+      let badge = "";
+      if (keyless) {
+        meta = translate("provider.feature.noApiKey");
+      } else if (configured) {
+        meta = modelDisplayName(providerId, currentModelId(providerId));
+      } else {
+        meta = preset?.pricing ? translate(preset.pricing) : "";
+        badge = translate("provider.notConfigured");
+      }
+      return {
+        id: providerId,
+        name: engineDisplayName(providerId),
+        logo: providerLogo(providerId),
+        meta,
+        badge,
+        selected: currentProviderId.value === providerId,
+        // 行尾箭头只给已配置且预设里不止一个模型的引擎；未配置的选了模型也用不了
+        hasModels: configured && (preset?.models?.length || 0) > 1,
+        configured,
+      };
+    };
+
+    const freeEngineRows = computed(() => {
+      forceUpdateKey.value;
+      return KEYLESS_PROVIDER_IDS.map(engineRow);
+    });
+
+    const keyEngineRows = computed(() => {
+      forceUpdateKey.value;
+      return KEYED_PROVIDER_IDS.map(engineRow);
+    });
+
+    // 菜单条目：分组标题与行交错，模板按顺序渲染
+    const engineMenuEntries = computed(() => [
+      { key: "group:free", group: translate("menu.free") },
+      ...freeEngineRows.value.map((row) => ({ key: `free:${row.id}`, row })),
+      { key: "group:key", group: translate("menu.key") },
+      ...keyEngineRows.value.map((row) => ({ key: `key:${row.id}`, row })),
+    ]);
+
+    // 模型二级菜单：数据源是 providers.js 里该引擎的预设模型，当前生效的模型打勾
+    const modelMenuTitle = computed(() => {
+      forceUpdateKey.value;
+      return engineDisplayName(modelMenuProvider.value);
+    });
+
+    const modelMenuItems = computed(() => {
+      forceUpdateKey.value;
+      const providerId = modelMenuProvider.value;
+      const current = currentModelId(providerId);
+      return (getProviderConfig(providerId)?.models || []).map((model) => ({
+        key: model.id,
+        id: model.id,
+        label: modelDisplayName(providerId, model.id),
+        selected: model.id === current,
+      }));
+    });
+
     async function loadCurrentEngine() {
       try {
         const { savedApis, selectedApiId: storedApiId } =
@@ -455,6 +913,283 @@ export default {
         currentProvider.value = prev;
       }
     }
+
+    // ─── 引擎下拉 / 模型二级菜单（纯界面交互） ────────────────
+    function addMenuListeners() {
+      document.addEventListener("mousedown", onDocumentMousedown);
+      document.addEventListener("keydown", onDocumentKeydown);
+    }
+
+    function removeMenuListeners() {
+      document.removeEventListener("mousedown", onDocumentMousedown);
+      document.removeEventListener("keydown", onDocumentKeydown);
+    }
+
+    function onDocumentMousedown(event) {
+      if (engineWrap.value?.contains(event.target)) return;
+      closeEngineMenu({ restoreFocus: false });
+    }
+
+    function onDocumentKeydown(event) {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      closeEngineMenu();
+    }
+
+    function onEngineTriggerKeydown(event) {
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        openEngineMenu();
+      }
+    }
+
+    function openEngineMenu() {
+      if (pastedImage.value) return;
+      const reopening = engineMenuOpen.value;
+      engineMenuClosing.value = false;
+      engineMenuOpen.value = true;
+      addMenuListeners();
+      if (reopening) return;
+      const rows = engineMenuEntries.value.filter((entry) => entry.row);
+      engineActiveId.value =
+        (rows.find((entry) => entry.row.selected) || rows[0])?.row.id || "";
+      nextTick(focusEngineSelection);
+    }
+
+    function focusEngineSelection() {
+      const menu = engineMenuEl.value;
+      if (!menu) return;
+      const options = menu.querySelectorAll('[role="option"]');
+      const target =
+        menu.querySelector(`[data-engine="${engineActiveId.value}"]`) || options[0];
+      target?.focus();
+    }
+
+    function closeEngineMenu({ restoreFocus = true } = {}) {
+      if (!engineMenuOpen.value) return;
+      closeModelMenu({ restoreFocus: false });
+      removeMenuListeners();
+      engineMenuClosing.value = true;
+      if (restoreFocus) engineTrigger.value?.focus();
+    }
+
+    // 进场动画结束也会走到这里：只在退场中才移除；退场期间被重新打开则保持打开
+    function finishEngineMenuClose() {
+      if (!engineMenuClosing.value) return;
+      engineMenuClosing.value = false;
+      engineMenuOpen.value = false;
+    }
+
+    function openModelMenu(providerId) {
+      if (!engineMenuOpen.value) return;
+      modelMenuProvider.value = providerId;
+      modelMenuClosing.value = false;
+      modelMenuOpen.value = true;
+      modelActiveKey.value =
+        (modelMenuItems.value.find((item) => item.selected) ||
+          modelMenuItems.value[0])?.key || "";
+      nextTick(() => {
+        placeModelMenu();
+        const menu = modelMenuEl.value;
+        const target =
+          menu?.querySelector(`[data-model="${modelActiveKey.value}"]`) ||
+          menu?.querySelector('[role="option"]');
+        target?.focus();
+      });
+    }
+
+    // 二级菜单原地覆盖引擎菜单：同高同宽，向右错开 12px 露出底层边缘表示进入下一级
+    function placeModelMenu() {
+      const host = engineMenuEl.value;
+      if (!host) return;
+      modelMenuStyle.value = {
+        top: `${host.offsetTop}px`,
+        right: "-12px",
+        minWidth: `${host.offsetWidth}px`,
+      };
+    }
+
+    function closeModelMenu({ restoreFocus = true } = {}) {
+      if (!modelMenuOpen.value) return;
+      modelMenuClosing.value = true;
+      if (restoreFocus) {
+        engineMenuEl.value
+          ?.querySelector(`[data-engine="${modelMenuProvider.value}"]`)
+          ?.focus();
+      }
+    }
+
+    function finishModelMenuClose() {
+      if (!modelMenuClosing.value) return;
+      modelMenuClosing.value = false;
+      modelMenuOpen.value = false;
+    }
+
+    // 方向键 / Home / End 在选项间移动焦点；Esc 关闭并回到触发器；Tab 关闭但不抢焦点
+    function moveMenuFocus(event, menu, onMove) {
+      const items = Array.from(menu.querySelectorAll('[role="option"]'));
+      if (!items.length) return false;
+      const index = items.indexOf(document.activeElement);
+      let target = null;
+      if (event.key === "ArrowDown") target = items[(index + 1) % items.length];
+      else if (event.key === "ArrowUp") target = items[(index - 1 + items.length) % items.length];
+      else if (event.key === "Home") target = items[0];
+      else if (event.key === "End") target = items[items.length - 1];
+      else return false;
+      event.preventDefault();
+      target.focus();
+      onMove?.(target);
+      return true;
+    }
+
+    const rememberEngineActive = (target) => {
+      engineActiveId.value = target.dataset.engine || engineActiveId.value;
+    };
+
+    const rememberModelActive = (target) => {
+      modelActiveKey.value = target.dataset.model || modelActiveKey.value;
+    };
+
+    function onEngineMenuKeydown(event) {
+      if (moveMenuFocus(event, event.currentTarget, rememberEngineActive)) return;
+      if (event.key === "ArrowRight") {
+        const more = document.activeElement?.querySelector("[data-more]");
+        if (more) {
+          event.preventDefault();
+          openModelMenu(more.dataset.more);
+        }
+        return;
+      }
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        closeEngineMenu();
+      } else if (event.key === "Tab") {
+        closeEngineMenu({ restoreFocus: false });
+      }
+    }
+
+    function onModelMenuKeydown(event) {
+      if (moveMenuFocus(event, event.currentTarget, rememberModelActive)) return;
+      if (event.key === "ArrowLeft") {
+        event.preventDefault();
+        closeModelMenu();
+        return;
+      }
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        closeEngineMenu();
+      } else if (event.key === "Tab") {
+        closeEngineMenu({ restoreFocus: false });
+      }
+    }
+
+    // 选中引擎走原有的 onEngineChange：未配置的引擎由它给出提示并回退
+    function selectEngineOption(optionId, providerId) {
+      closeEngineMenu();
+      if (!optionId) return;
+      // 已经是当前引擎就不再切换：免 Key 引擎的 currentProvider 存的是厂商 id，
+      // 而这里传进来的是配置 id，直接比较会误判成「换了引擎」而重译一次
+      const unchanged = providerId
+        ? providerId === currentProviderId.value
+        : optionId === currentProvider.value;
+      if (unchanged) return;
+      currentProvider.value = optionId;
+      onEngineChange();
+    }
+
+    function chooseEngineRow(row) {
+      selectEngineOption(
+        row.configured ? activeConfigId(row.id) || row.id : row.id,
+        row.id
+      );
+    }
+
+    // 二级菜单里选模型：改该引擎生效配置的 model；免 Key 引擎没有配置时按设置页的形状建一条。
+    // 保存走设置页同一个 saveApiConfigs，成功后用 loadCurrentEngine 刷新触发器并按需重译；
+    // 失败沿用「引擎切换失败」提示，不静默
+    async function chooseModel(item) {
+      const providerId = modelMenuProvider.value;
+      const preset = getProviderConfig(providerId);
+      closeEngineMenu();
+      if (!preset || !item?.id) return;
+      if (item.id === currentModelId(providerId) && currentProviderId.value === providerId) {
+        return;
+      }
+      let config;
+      try {
+        const { savedApis } = await loadApiConfigs();
+        const list = [...(savedApis || [])];
+        if (preset.noApiKeyRequired) {
+          // 与设置页一致：免 Key 引擎只保留一条配置，换模型就是改这条
+          const index = list.findIndex((api) => api.provider === providerId);
+          const prev = index !== -1 ? list[index] : null;
+          config = {
+            id: prev?.id || `${providerId}_${Date.now()}`,
+            name: "",
+            provider: providerId,
+            url: preset.url || "",
+            model: item.id,
+            headers: {},
+            createdAt: prev?.createdAt || Date.now(),
+            lastUsed: null,
+          };
+          if (index !== -1) list[index] = config;
+          else list.push(config);
+        } else {
+          const index = list.findIndex(
+            (api) => api.id === activeConfigId(providerId, list)
+          );
+          // 需要密钥却没有配置的引擎：不替用户新建一条没有密钥、选了也用不了的配置，提示先去配置
+          if (index === -1) {
+            engineHintKey.value = "popup.engineNeedsConfig";
+            return;
+          }
+          config = { ...list[index], model: item.id };
+          list[index] = config;
+        }
+        await saveApiConfigs(list, {
+          selectedProvider: providerId,
+          selectedApiId: config.id,
+        });
+      } catch (error) {
+        console.error("switchModel failed:", error);
+        engineHintKey.value = "popup.engineSwitchFailed";
+        return;
+      }
+      // 成功后清掉上一次留下的提示（切换失败、未配置），否则会与当前状态矛盾
+      engineHintKey.value = "";
+      await loadCurrentEngine();
+      if (!pastedImage.value && inputText.value.trim()) {
+        await handleTranslate();
+      }
+    }
+
+    // 交换按钮：图标翻转只是界面反馈，语言切换仍由 switchLanguages 完成
+    function onSwapClick() {
+      swapFlipped.value = !swapFlipped.value;
+      switchLanguages();
+    }
+
+    // 复制原文：与复制译文一样只用顶部 toast 反馈
+    async function copySource() {
+      if (!inputText.value) return;
+      try {
+        await navigator.clipboard.writeText(inputText.value);
+        showToast("success", translate("popup.copySuccess"));
+      } catch (err) {
+        console.error("copySource failed:", err);
+        showToast("danger", err?.message || translate("popup.copyFailed"));
+      }
+    }
+
+    // 进入图片模式后引擎固定为 B 站，收起可能还开着的引擎菜单
+    watch(pastedImage, (image) => {
+      if (image) closeEngineMenu({ restoreFocus: false });
+    });
+
+    onUnmounted(removeMenuListeners);
 
     // ─── 语言切换 ────────────────────────────────────────────
     // 交换语言：只改两个 ref，重译统一由 watch 触发一次。
@@ -854,6 +1589,9 @@ export default {
       };
     }
 
+    // 用户拖过右下角把手后记住那个高度：之后自动增高只增不减，不会把拖开的框又缩回去
+    const sourceMinHeight = ref(0);
+
     // 自动调整输入框高度
     const autoResize = () => {
       if (!inputTextarea.value) return;
@@ -866,8 +1604,11 @@ export default {
         // 获取内容高度
         const scrollHeight = inputTextarea.value.scrollHeight;
 
-        // 根据内容设置高度，确保不超过最大高度
-        const newHeight = Math.min(scrollHeight + 5, 500);
+        // 根据内容设置高度，确保不超过最大高度；用户拖出来的高度作为下限
+        const newHeight = Math.max(
+          Math.min(scrollHeight + 5, 500),
+          sourceMinHeight.value
+        );
         inputTextarea.value.style.height = `${newHeight}px`;
 
         // 如果输入区域调整了高度，同时更新结果区域高度
@@ -1055,6 +1796,22 @@ export default {
               // 其他事件
               inputTextarea.value.addEventListener("focus", autoResize);
               inputTextarea.value.addEventListener("blur", autoResize);
+              // 右下角把手：按下时记下，松开时把拖出来的高度作为之后自动增高的下限
+              inputTextarea.value.addEventListener("mousedown", (event) => {
+                const rect = inputTextarea.value.getBoundingClientRect();
+                const onHandle =
+                  event.clientX >= rect.right - 20 &&
+                  event.clientY >= rect.bottom - 20;
+                if (!onHandle) return;
+                document.addEventListener(
+                  "mouseup",
+                  () => {
+                    const el = inputTextarea.value;
+                    if (el) sourceMinHeight.value = el.getBoundingClientRect().height;
+                  },
+                  { once: true }
+                );
+              });
             }
           }, 50);
         });
@@ -1110,9 +1867,12 @@ export default {
       openSettings,
       inputTextarea,
       resultArea,
+      popupRootEl,
       fileInput,
       pastedImage,
       dragOver,
+      engineActiveId,
+      modelActiveKey,
       onPaste,
       onDrop,
       onFile,
@@ -1130,244 +1890,45 @@ export default {
       logoUrl,
       bilibiliLogo,
       toast,
+      sourceLangOptions,
+      targetLangOptions,
+      sourceLangName,
+      targetLangName,
+      swapFlipped,
+      onSwapClick,
+      copySource,
+      progressTotal,
+      progressPercent,
+      errorDetail,
+      engineLogo,
+      engineName,
+      engineModelText,
+      engineConfigured,
+      engineTitle,
+      engineMenuEntries,
+      engineMenuOpen,
+      engineMenuClosing,
+      engineMenuEl,
+      engineWrap,
+      engineTrigger,
+      openEngineMenu,
+      closeEngineMenu,
+      finishEngineMenuClose,
+      onEngineMenuKeydown,
+      onEngineTriggerKeydown,
+      chooseEngineRow,
+      modelMenuOpen,
+      modelMenuClosing,
+      modelMenuEl,
+      modelMenuStyle,
+      modelMenuTitle,
+      modelMenuItems,
+      openModelMenu,
+      closeModelMenu,
+      finishModelMenuClose,
+      onModelMenuKeydown,
+      chooseModel,
     };
   },
 };
 </script>
-
-<style scoped>
-.engine-select {
-  /* 尺寸与配色由下面的 .shell .engine-select 决定，这里只留它没覆盖的部分 */
-  @apply block shadow-sm;
-}
-
-.engine-select:focus-visible {
-  outline: 2px solid var(--gt-primary);
-  outline-offset: 1px;
-}
-
-.loading-state {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  color: var(--gt-text-muted);
-  justify-content: center;
-  padding: 20px 0;
-}
-
-.loading-spinner {
-  width: 18px;
-  height: 18px;
-  border: 2px solid var(--gt-border);
-  border-top: 2px solid var(--gt-primary);
-  border-radius: 50%;
-  animation: spin 0.8s linear infinite;
-}
-
-@keyframes spin {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
-}
-
-:global(html),
-:global(body) {
-  margin: 0;
-  background: var(--gt-surface-muted);
-}
-
-.shell {
-  width: 400px;
-  padding: 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  color: var(--gt-text);
-}
-
-.topbar,
-.langbar,
-.panel-label,
-.panel-foot {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.brand {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-right: auto;
-}
-
-.brand-logo,
-.engine-logo {
-  width: 22px;
-  height: 22px;
-  object-fit: contain;
-}
-
-.engine-logo {
-  width: 16px;
-  height: 16px;
-}
-
-.brand-name {
-  font-size: 13px;
-  font-weight: 650;
-  letter-spacing: 0.04em;
-}
-
-.shell .engine-select,
-.lang {
-  height: 30px;
-  border: 1px solid var(--gt-border);
-  border-radius: var(--gt-radius-sm);
-  background: var(--gt-surface);
-  color: var(--gt-text);
-  font-size: 12px;
-  padding: 0 8px;
-}
-
-.shell .engine-select {
-  width: 148px;
-  margin: 0;
-}
-
-.shell .engine-select:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
-
-.lang { flex: 1; min-width: 0; }
-
-.icon-btn,
-.swap {
-  width: 30px;
-  height: 30px;
-  border: 1px solid var(--gt-border);
-  border-radius: var(--gt-radius-sm);
-  background: var(--gt-surface);
-  color: var(--gt-text-secondary);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-}
-
-.icon-btn svg,
-.swap svg { width: 16px; height: 16px; }
-
-.icon-btn:hover,
-.swap:hover { color: var(--gt-text); background: var(--gt-surface-muted); }
-
-.detected,
-.hint {
-  font-size: 11px;
-  color: var(--gt-text-secondary);
-  white-space: nowrap;
-}
-
-.hint.warn { color: var(--gt-warning); margin: 0; }
-
-/* 引擎行与提示行允许换行：模型名与图片通道说明可能较长 */
-.engine-line { margin: -6px 0 -4px; }
-
-.engine-line .hint,
-.engine-note { white-space: normal; line-height: 1.4; }
-
-.engine-note .text-btn { margin-left: 6px; }
-
-.panel {
-  border: 1px solid var(--gt-border);
-  border-radius: var(--gt-radius);
-  background: var(--gt-surface);
-  padding: 8px 10px 6px;
-}
-
-.panel.over { border-color: var(--gt-primary); }
-
-.panel-label,
-.panel-foot {
-  justify-content: space-between;
-  font-size: 11px;
-  color: var(--gt-text-muted);
-}
-
-.text-btn {
-  border: 0;
-  background: transparent;
-  color: var(--gt-primary);
-  font-size: 12px;
-  padding: 0;
-  cursor: pointer;
-}
-
-.file { display: none; }
-
-.source {
-  width: 100%;
-  min-height: 96px;
-  max-height: 180px;
-  border: 0;
-  resize: none;
-  background: transparent;
-  color: var(--gt-text);
-  font-size: 14px;
-  line-height: 1.5;
-  padding: 4px 0;
-}
-
-/* 键盘聚焦时给出可见焦点环；鼠标点击不显示 */
-.source:focus-visible {
-  outline: 2px solid var(--gt-primary);
-  outline-offset: 2px;
-  border-radius: var(--gt-radius-sm);
-}
-
-.shot img {
-  display: block;
-  width: 100%;
-  max-height: 160px;
-  object-fit: contain;
-  border-radius: var(--gt-radius-sm);
-  background: var(--gt-surface-muted);
-}
-
-.result-body {
-  min-height: 88px;
-  max-height: 200px;
-  overflow: auto;
-}
-
-.shell .result-text {
-  white-space: pre-wrap;
-  word-break: break-word;
-  font-size: 14px;
-  line-height: 1.55;
-  color: var(--gt-text);
-}
-
-.empty-result {
-  color: var(--gt-text-secondary);
-  font-style: italic;
-  text-align: center;
-}
-
-.shell .empty-result {
-  color: var(--gt-text-muted);
-  font-size: 13px;
-  padding: 18px 0;
-}
-
-.sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  border: 0;
-}
-</style>
