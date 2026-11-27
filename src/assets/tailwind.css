@@ -665,6 +665,7 @@
   }
   /* 可输入的面板：和输入框同样的明显灰色实线描边，一眼区分「这里能打字、能拖图」与译文面板 */
   .panel-input {
+    position: relative;
     border-color: var(--gt-border-input);
   }
   /* 只有文本框获得焦点时才亮起，面板里的复制 / 选图按钮获得焦点不算 */
@@ -682,9 +683,10 @@
   .panel-head-actions {
     @apply ml-auto flex items-center gap-0.5;
   }
-  /* 原文框：随内容增高（脚本控制），右下角保留多行文本框的原生拖拽把手，可往下拉高 */
+  /* 原文框：随内容增高（脚本控制），右下角保留多行文本框的原生拖拽把手；
+     底部留出一行，页脚（提示 + 字数）叠在这块留白上，把手因此落在面板最角落 */
   .source {
-    @apply block w-full min-h-[60px] resize-y overflow-y-auto border-0 bg-transparent px-4 pb-0.5 pt-1 text-sm leading-relaxed text-gt-text placeholder:text-gt-text-3;
+    @apply block w-full min-h-[60px] resize-y overflow-y-auto border-0 bg-transparent px-4 pb-10 pt-1 text-sm leading-relaxed text-gt-text placeholder:text-gt-text-3;
     outline: none;
     scrollbar-width: thin;
     scrollbar-color: var(--gt-surface-3) transparent;
@@ -694,6 +696,10 @@
   }
   .panel-foot > :last-child:not(:first-child) {
     @apply ml-auto;
+  }
+  /* 叠在输入框底部留白上的页脚（文本模式）：不响应鼠标；字数在右，位于面板角落的把手上方 */
+  .panel-foot--float {
+    @apply pointer-events-none absolute inset-x-5 bottom-5 min-h-0 p-0;
   }
   .shot {
     @apply relative m-3 mt-1.5 overflow-hidden rounded-lg bg-gt-surface-2;

@@ -257,13 +257,6 @@
       <header class="panel-head">
         <span class="eyebrow">{{ translate("popup.sourceLabel") }}</span>
         <div class="panel-head-actions">
-          <!-- 字数放在标题行：底部页脚的右下角留给输入框的拖拽把手，两者不叠在同一列 -->
-          <span
-            v-if="!pastedImage"
-            class="mr-1 text-xs tabular-nums text-gt-text-3"
-            :aria-label="translate('popup.charCount')"
-            :title="translate('popup.charCount')"
-          >{{ inputText.length }}</span>
           <button
             v-if="!pastedImage && inputText.trim()"
             type="button"
@@ -308,8 +301,10 @@
         :placeholder="translate('popup.inputPlaceholder')"
         @input="handleInput"
       ></textarea>
-      <footer class="panel-foot">
+      <!-- 文本模式下页脚叠在输入框底部的留白上：拖拽把手落在面板最角落，字数与提示同行、在把手上方 -->
+      <footer class="panel-foot" :class="{ 'panel-foot--float': !pastedImage }">
         <span>{{ pastedImage ? translate("popup.imageNote") : translate("popup.pasteHint") }}</span>
+        <span v-if="!pastedImage" class="tabular-nums" :aria-label="translate('popup.charCount')">{{ inputText.length }}</span>
       </footer>
     </section>
 
