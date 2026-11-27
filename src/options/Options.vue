@@ -225,7 +225,7 @@
                   min="1"
                   max="500"
                   step="1"
-                  class="input w-[120px]"
+                  class="input w-[96px] pr-11 text-right tabular-nums"
                   @change="saveSettings"
                 />
                 <span class="input-suffix">{{ t("settings.selection.charsUnit") }}</span>

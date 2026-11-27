@@ -178,6 +178,10 @@
   .btn-xs {
     @apply h-6 gap-1 px-2.5 text-xs;
   }
+  /* 按钮里的内联 SVG 不带宽高属性，尺寸统一给 16px；图标按钮与小号按钮在下面各自覆盖 */
+  .btn svg {
+    @apply h-4 w-4 shrink-0;
+  }
   .btn-icon {
     @apply inline-grid h-8 w-8 shrink-0 place-items-center rounded-full p-0 text-gt-text-2;
     transition:
@@ -213,8 +217,14 @@
   .field-error {
     @apply flex items-center gap-1.5 text-xs text-gt-danger-text;
   }
+  .field-error svg {
+    @apply h-3.5 w-3.5 shrink-0;
+  }
   .field-link {
     @apply ml-auto inline-flex items-center gap-1 rounded-md px-1.5 py-1 -mr-1.5 text-xs font-medium text-gt-text-2 no-underline;
+  }
+  .field-link svg {
+    @apply h-3 w-3 shrink-0;
   }
   .field-link:hover {
     color: var(--gt-text);
@@ -223,6 +233,15 @@
   .input {
     @apply h-10 w-full rounded-full border bg-gt-surface px-4 text-sm text-gt-text transition-colors duration-150 placeholder:text-gt-text-3;
     border-color: var(--gt-border-input);
+  }
+  input[type="number"].input {
+    -moz-appearance: textfield;
+    appearance: textfield;
+  }
+  input[type="number"].input::-webkit-inner-spin-button,
+  input[type="number"].input::-webkit-outer-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
   }
   .input:hover {
     border-color: var(--gt-border-input-hover);
@@ -238,9 +257,16 @@
   .input:disabled {
     @apply cursor-not-allowed opacity-50;
   }
+  /* 占位文案有三行，最低给到能完整显示的高度（约 108px） */
   .textarea {
-    @apply w-full resize-y rounded-2xl border bg-gt-surface p-3 px-4 font-mono text-[13px] leading-relaxed text-gt-text transition-colors duration-150 placeholder:text-gt-text-3;
+    @apply min-h-[108px] w-full resize-y rounded-2xl border bg-gt-surface p-3 px-4 font-mono text-[13px] leading-relaxed text-gt-text transition-colors duration-150 placeholder:text-gt-text-3;
     border-color: var(--gt-border-input);
+  }
+  .input.font-mono::placeholder,
+  .textarea::placeholder {
+    font-family: "Segoe UI Variable Text", "Segoe UI", -apple-system, "SF Pro Text",
+      "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei",
+      system-ui, sans-serif;
   }
   .textarea:hover {
     border-color: var(--gt-border-input-hover);
@@ -614,25 +640,25 @@
     @apply mt-2 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-1 rounded-2xl bg-gt-surface-2 p-1;
   }
   .lang-trigger {
-    @apply flex w-full min-w-0 cursor-pointer flex-col items-start gap-px rounded-lg bg-transparent px-3 py-1.5 text-left text-gt-text transition-colors duration-100;
+    @apply flex w-full min-w-0 cursor-pointer items-center justify-start gap-1 rounded-xl bg-transparent px-2.5 py-2 text-left text-gt-text transition-colors duration-100;
   }
   .lang-trigger:hover {
     background: var(--gt-chip);
   }
   .lang-target .lang-trigger {
-    @apply items-end text-right;
+    @apply justify-end text-right;
+  }
+  .lang-inline {
+    @apply flex max-w-full min-w-0 items-baseline whitespace-nowrap;
   }
   .lang-role {
-    @apply flex max-w-full items-baseline gap-1.5 whitespace-nowrap text-xs font-medium text-gt-text-2;
+    @apply shrink-0 whitespace-pre text-xs font-normal text-gt-text-2;
   }
   .lang-value {
-    @apply flex max-w-full items-center gap-1 whitespace-nowrap text-sm font-medium;
-  }
-  .lang-target .lang-value {
-    @apply flex-row-reverse;
+    @apply flex max-w-full min-w-0 items-center gap-1 whitespace-nowrap text-sm font-medium;
   }
   .lang-value .chevron {
-    @apply mt-px h-3.5 w-3.5;
+    @apply mt-px h-3.5 w-3.5 shrink-0;
   }
   .swap-btn {
     @apply grid h-7 w-7 cursor-pointer place-items-center rounded-full bg-primary text-primary-fg;
@@ -817,6 +843,11 @@
   .hitem-copy:focus-visible {
     @apply opacity-100;
   }
+  @media (hover: none) {
+    .hitem-copy {
+      @apply opacity-100;
+    }
+  }
   .empty {
     @apply grid justify-items-center gap-2 px-6 py-14 text-center text-sm text-gt-text-3;
   }
@@ -849,14 +880,23 @@
   .toast-region {
     @apply pointer-events-none fixed left-1/2 top-4 z-[200] grid -translate-x-1/2 gap-2;
   }
+  .toast-region--bottom {
+    @apply top-auto bottom-4;
+  }
   .toast {
     @apply pointer-events-auto flex w-max max-w-[380px] min-w-[280px] items-start gap-3 rounded-2xl py-3 pl-3.5 pr-3;
     background: var(--gt-surface);
     box-shadow: 0 0 0 1px var(--gt-border), var(--gt-shadow-float);
     animation: gt-toast-in 200ms var(--gt-ease-out);
   }
+  .toast-region--bottom .toast {
+    animation-name: gt-toast-bottom-in;
+  }
   .toast-closing {
     animation: gt-toast-out 120ms var(--gt-ease-in-out) forwards;
+  }
+  .toast-region--bottom .toast-closing {
+    animation-name: gt-toast-bottom-out;
   }
   .toast-icon {
     @apply grid h-7 w-7 shrink-0 place-items-center rounded-full bg-gt-chip text-gt-success-text;
@@ -1027,6 +1067,13 @@
     .about-hero {
       @apply flex-col items-start;
     }
+    /* 操作行放不下「删除 + 状态 + 两个按钮」时换行：按钮一行，状态消息单独占满下一行 */
+    .form-actions {
+      @apply flex-wrap;
+    }
+    .form-status {
+      @apply order-last basis-full;
+    }
   }
 }
 
@@ -1044,6 +1091,13 @@
 }
 @keyframes gt-toast-out {
   to { opacity: 0; transform: translateY(-6px); }
+}
+@keyframes gt-toast-bottom-in {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes gt-toast-bottom-out {
+  to { opacity: 0; transform: translateY(6px); }
 }
 @keyframes gt-dialog-in {
   from { opacity: 0; transform: translateY(8px) scale(0.98); }

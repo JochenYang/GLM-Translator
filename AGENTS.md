@@ -54,8 +54,10 @@ Chrome MV3 翻译扩展。技术栈：Vue 3（Options API）+ Tailwind CSS 3 + V
 - 占位与示例文案不要写死会被淘汰的具体型号（如 `gpt-3.5-turbo`），示例取各厂商当前的默认模型或写通用格式
 - 表单里同属一组的字段上下相邻排列（自定义接口：接口地址 → API Key → 模型），不要把连接信息和模型并排
 - 不在文案里写死年份：版权行用 `t("about.copyright", { year })` 传当前年份
-- toast 统一顶部居中：`.toast-region > .toast`；不可逆操作先用原生 `<dialog class="dialog">` 确认
-- 图标风格统一 stroke（`fill="none" stroke="currentColor" stroke-width="2"`）
+- toast 居中弹出：设置页用顶部居中 `.toast-region > .toast`；弹窗用底部居中 `.toast-region.toast-region--bottom > .toast`（避免挡住顶栏引擎选择器和品牌名）；不可逆操作先用原生 `<dialog class="dialog">` 确认
+- 图标风格统一 stroke（`fill="none" stroke="currentColor" stroke-width="2"`）。内联 SVG 不带宽高属性，尺寸由所在组件类给（`.btn svg` 16px、`.field-link svg` 12px、`.field-error svg` 14px、`.alert svg` 16px）；新加带图标的容器时先补它的 `svg` 规则，否则会撑到 24px 以上或塌成 0×0
+- 弹窗语言方向条：标签与值同一行（「源语言：自动检测」），用 `.lang-inline`，不要拆成上下两行
+- 窄屏（≤600px）下操作行 `.form-actions` 换行：按钮一行，状态消息 `.form-status` 独占下一行；不要让按钮 `nowrap` 硬挤
 - 改动界面后在浏览器里对照设计稿看一遍亮暗两套，不能只看构建通过
 
 ## 安全底线

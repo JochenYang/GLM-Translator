@@ -7,7 +7,7 @@
     @dragover.prevent
     @drop.prevent="onDrop"
   >
-    <div class="toast-region" role="status">
+    <div class="toast-region toast-region--bottom" role="status">
       <div v-if="toast" class="toast" :class="{ 'toast-danger': toast.kind === 'danger' }">
         <span class="toast-icon">
           <svg v-if="toast.kind === 'danger'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -192,13 +192,15 @@
           @change="onSourceLangChange"
         >
           <template #value>
-            <span class="flex w-full min-w-0 flex-col items-start gap-px text-left">
-              <span class="lang-role">
-                <span class="shrink-0">{{ translate("popup.sourceLanguage") }}</span>
-                <span v-if="detectedLabel && !pastedImage" class="min-w-0 truncate font-normal">· {{ detectedLabel }}</span>
-              </span>
+            <span
+              class="lang-inline"
+              :title="detectedLabel && !pastedImage ? detectedLabel : undefined"
+            >
+              <span class="lang-role">{{ translate("popup.sourceLanguageInline") }}</span>
               <span class="lang-value">
-                <span class="min-w-0 truncate">{{ sourceLangName }}</span>
+                <span class="min-w-0 truncate">
+                  {{ sourceLangName }}<span v-if="detectedLangName && !pastedImage" class="font-normal text-gt-text-2"> · {{ detectedLangName }}</span>
+                </span>
                 <svg class="chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="m6 9 6 6 6-6"></path>
                 </svg>
@@ -232,10 +234,8 @@
           @change="onTargetLangChange"
         >
           <template #value>
-            <span class="flex w-full min-w-0 flex-col items-end gap-px text-right">
-              <span class="lang-role">
-                <span class="shrink-0">{{ translate("popup.targetLanguage") }}</span>
-              </span>
+            <span class="lang-inline">
+              <span class="lang-role">{{ translate("popup.targetLanguageInline") }}</span>
               <span class="lang-value">
                 <span class="min-w-0 truncate">{{ targetLangName }}</span>
                 <svg class="chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -581,6 +581,11 @@ export default {
       return translate("popup.status.detected", {
         lang: getLanguageDisplayName(detectedCode.value),
       });
+    });
+
+    const detectedLangName = computed(() => {
+      forceUpdateKey.value;
+      return detectedCode.value ? getLanguageDisplayName(detectedCode.value) : "";
     });
 
     const progressText = computed(() => {
@@ -1849,6 +1854,7 @@ export default {
       cancelled,
       progressText,
       detectedLabel,
+      detectedLangName,
       commonLanguages,
       otherLanguages,
       onSourceLangChange,
