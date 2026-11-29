@@ -5,7 +5,7 @@
 ![GLM Translator Logo](public/icons/icon128.png)
 
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-1.9.0-brightgreen.svg)]()
+[![Version](https://img.shields.io/badge/version-1.10.0-brightgreen.svg)]()
 [![Chrome Extension](https://img.shields.io/badge/Chrome-Extension-blue.svg?logo=google-chrome)]()
 [![AI Powered](https://img.shields.io/badge/AI-Powered-orange.svg)]()
 [![Vue.js](https://img.shields.io/badge/Vue.js-3.x-4FC08D.svg?logo=vue.js)](https://vuejs.org/)
@@ -15,7 +15,7 @@
 
 ## 📝 项目介绍
 
-GLM Translator 是一款浏览器划词翻译扩展，支持多种语言互译。内置 5 个免 Key 翻译引擎（微软、谷歌、腾讯交互翻译、有道、哔哩哔哩），并集成 6 家 AI 翻译服务（智谱 GLM、火山引擎、硅基流动、腾讯混元、阿里通义、DeepSeek）与自定义 OpenAI 兼容接口，可在弹窗中随时切换引擎和模型。
+GLM Translator 是一款浏览器划词翻译扩展，支持多种语言互译。内置 6 个免 Key 翻译引擎（微软、谷歌、腾讯交互翻译、腾讯混元翻译、有道、哔哩哔哩），并集成 6 家 AI 翻译服务（智谱 GLM、火山引擎、硅基流动、腾讯混元、阿里通义、DeepSeek）与自定义 OpenAI 兼容接口，可在弹窗中随时切换引擎和模型。
 
 ## ✨ 功能特点
 
@@ -24,6 +24,7 @@ GLM Translator 是一款浏览器划词翻译扩展，支持多种语言互译�
 - **微软免费翻译** - 基于微软 Edge 翻译接口，无需 API Key
 - **谷歌免费翻译** - 基于 Google 翻译接口，无需 API Key
 - **腾讯交互翻译** - 腾讯 TranSmart 引擎，国内服务器直连
+- **腾讯混元翻译** - 腾讯「Hy 翻译」扩展背后的混元翻译网页接口，匿名登录、流式返回，支持繁体中文
 - **有道免费翻译** - 基于有道词典网页接口，适合中英短语；长句与日文质量有限
 - **哔哩哔哩翻译** - Index-Translate 系列模型，同时负责图片翻译
 
@@ -126,6 +127,7 @@ npm run build
 
 #### 腾讯混元
 - 开通腾讯云 [TokenHub](https://cloud.tencent.com/document/product/1823/132252) 并创建 API Key（原混元平台已停止新购）
+- 不想申请 Key 可直接在「免配置」分组选用「腾讯混元翻译」：走混元翻译网页接口，匿名登录即可使用，非官方接口、可能限流
 
 #### 阿里通义
 - 访问 [阿里云百炼平台](https://bailian.console.aliyun.com/) 获取 API Key

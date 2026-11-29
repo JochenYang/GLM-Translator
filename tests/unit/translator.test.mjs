@@ -366,6 +366,53 @@ describe("translateTextChunked", () => {
       /storage offline/
     );
   });
+
+  it("streams cumulative partials across hunyuan-free chunks", async () => {
+    // 混元是流式引擎：每段边收边回调，多段时回调的是「已译前文 + 当前段」的累计值
+    installChrome({ sync: { selectedProvider: "hunyuan-free" } });
+    const streamOf = (text) =>
+      new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode(text));
+          controller.close();
+        },
+      });
+    let translates = 0;
+    globalThis.fetch = async (url) => {
+      if (String(url).endsWith("/api/login/anon")) {
+        const body = JSON.stringify({ userId: "u-1", token: "t-1", maxAge: 0 });
+        return { ok: true, status: 200, body: streamOf(body) };
+      }
+      translates += 1;
+      const frame = (content) =>
+        `data: ${JSON.stringify({ choices: [{ delta: { content }, finish_reason: null }] })}\n\n`;
+      const sse =
+        frame("段") +
+        frame("译") +
+        `data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: "stop" }] })}\n\n`;
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => "text/event-stream" },
+        body: streamOf(sse),
+      };
+    };
+
+    const text = `${"a".repeat(1500)}\n\n${"b".repeat(1500)}`;
+    const partials = [];
+    const result = await translateTextChunked(text, "en", "zh", null, {
+      onChunk: (partial) => partials.push(partial),
+    });
+
+    assert.equal(translates, 2);
+    assert.equal(result.translatedText, "段译\n\n段译");
+    assert.ok(partials.length >= 2, `partials=${JSON.stringify(partials)}`);
+    assert.equal(partials[0], "段译", "第一段结束时只含第一段");
+    assert.equal(partials[partials.length - 1], "段译\n\n段译", "最后是完整译文");
+    for (let i = 1; i < partials.length; i++) {
+      assert.ok(partials[i].startsWith(partials[i - 1]), `${partials[i - 1]} → ${partials[i]}`);
+    }
+  });
 });
 
 describe("addTranslationHistory", () => {

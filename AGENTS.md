@@ -69,7 +69,8 @@ Chrome MV3 翻译扩展。技术栈：Vue 3（Options API）+ Tailwind CSS 3 + V
 ## 测试与发布
 
 - `npm test` — node:test 单测（引擎签名/解析/重试、清单同步守卫）；改引擎必跑
-- `npm run build` — 产物输出 `dist/`（已 gitignore）；发布/加载扩展前必须重新构建
+- `npm run build` — 产物输出 `dist/`（已 gitignore）；发布/加载扩展前必须重新构建。实际是 `scripts/build.mjs`：先构建到 `dist-next/`，成功后用两次目录重命名原子换入 `dist/`，上一版留在 `dist-old/`。原因：Chrome 通常直接从 `dist/` 加载扩展，Vite 默认清空输出目录会让 SW 在窗口期启动失败并卡在坏状态；**不要绕过脚本直接跑 `vite build`，也别在 Chrome 正用着 `dist/` 时清空它**
+- `npm run dev`（`vite build --watch`）仍直接写 `dist/`，只在本机开发、Chrome 没有同时从 `dist/` 加载扩展时用
 - 版本号四处同步：`manifest.json`、`package.json`、`CHANGELOG.md`（新增版本条目置顶）、`README.md` 的版本徽章——`tests/unit/version.test.mjs` 会拦不一致
 
 ## Git 约定

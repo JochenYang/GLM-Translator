@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "GLM Translator",
-  "version": "1.9.0",
+  "version": "1.10.0",
   "minimum_chrome_version": "111",
   "description": "划词与右键翻译扩展，支持多引擎、多语言互译，可自定义 AI 接口与密钥。",
   "permissions": ["storage", "contextMenus", "declarativeNetRequest"],
@@ -19,6 +19,7 @@
     "https://translate.googleapis.com/*",
     "https://cn.bing.com/*",
     "https://transmart.qq.com/*",
+    "https://translate.hunyuan.tencent.com/*",
     "https://index-translate.bilibili.com/*"
   ],
   "optional_host_permissions": [

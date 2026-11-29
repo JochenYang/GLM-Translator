@@ -11,6 +11,7 @@ import {
   normalizeModel as normalizeBilibiliModel,
   languageName as bilibiliLanguageName,
 } from "./bilibiliTranslate.js";
+import { translate as hunyuanFreeTranslate } from "./hunyuanTranslate.js";
 import { chunkTextWithSeparators } from "../utils/textChunker.js";
 import { resolveSourceLanguage } from "../utils/detectLanguage.js";
 import { getSelectedApiConfig, loadApiConfigs } from "../utils/secureStorage.js";
@@ -607,7 +608,7 @@ function resolveModel(provider, config) {
  * @param {string} text
  * @param {string} [from="auto"]
  * @param {string} [to="zh"]
- * @param {{ signal?: AbortSignal, style?: 'faithful'|'colloquial' }} [options]
+ * @param {{ signal?: AbortSignal, style?: 'faithful'|'colloquial', onChunk?: (partialText: string) => void }} [options]
  */
 export async function translateText(text, from = "auto", to = "zh", options = {}) {
   if (!text?.trim()) {
@@ -654,6 +655,22 @@ export async function translateText(text, from = "auto", to = "zh", options = {}
       });
       if (result?.detectedLanguage) {
         detected = result.detectedLanguage;
+      }
+    } else if (provider === "hunyuan-free") {
+      // 原文直传；上游首帧会给出源语言与置信度，优先于本地检测
+      const resolved = resolveSourceLanguage(text, from);
+      detected = resolved.detected;
+      localConfidence = resolved.confidence;
+      result = await hunyuanFreeTranslate(text, from, to, {
+        signal: options.signal,
+        // 混元是流式接口：边收边把累计译文交给调用方
+        onChunk: options.onChunk,
+      });
+      if (result?.detectedLanguage) {
+        detected = result.detectedLanguage;
+        if (result.detectionConfidence != null) {
+          localConfidence = result.detectionConfidence;
+        }
       }
     } else if (provider === "bilibili") {
       // 与 AI 分支一致：auto 交给模型自己识别，本地检测结果只用于界面标签。
@@ -735,10 +752,12 @@ export async function translateText(text, from = "auto", to = "zh", options = {}
 }
 
 // 各引擎单请求容量：有道 Web 通道自身上限 5000，微软单请求能带 10000，
-// 其余 AI 通道用 2000 控制单次延迟与截断风险。
+// 混元网页通道上游上限约 5000 但逐 token 吐译文、长文慢（实测约 55 字符/秒），
+// 用 2000 控制单块延迟；其余 AI 通道同样用 2000。
 const PROVIDER_CHUNK_SIZES = {
   youdao: 5000,
   microsoft: 10000,
+  "hunyuan-free": 2000,
 };
 const DEFAULT_CHUNK_SIZE = 2000;
 
@@ -749,7 +768,7 @@ const DEFAULT_CHUNK_SIZE = 2000;
  * @param {string} [from="auto"]
  * @param {string} [to="zh"]
  * @param {(current: number, total: number) => void} [onProgress]
- * @param {{ signal?: AbortSignal, style?: 'faithful'|'colloquial' }} [options]
+ * @param {{ signal?: AbortSignal, style?: 'faithful'|'colloquial', onChunk?: (partialText: string) => void }} [options]
  */
 export async function translateTextChunked(
   text,
@@ -779,6 +798,7 @@ export async function translateTextChunked(
     return await translateText(parts[0].text, from, to, {
       signal: options.signal,
       style,
+      onChunk: options.onChunk,
     });
   }
 
@@ -789,9 +809,14 @@ export async function translateTextChunked(
       throw new Error("翻译已取消");
     }
     if (onProgress) onProgress(i + 1, total);
+    // 多段时把已译好的前文拼在前面：调用方看到的是完整译文在增长，而不是每段从空开始
+    const prefix = translatedParts.join("");
     const result = await translateText(parts[i].text, from, to, {
       signal: options.signal,
       style,
+      onChunk: options.onChunk
+        ? (partial) => options.onChunk(prefix + partial)
+        : undefined,
     });
     lastResult = result;
     const part = typeof result === "string" ? result : result?.translatedText;
@@ -915,6 +940,22 @@ export async function testProviderConnection({
     // 免 Key 腾讯 TranSmart 通道直连测试
     try {
       const result = await transmartTranslate("Hello", "en", "zh");
+      return {
+        success: true,
+        message: `连接成功！"Hello" → "${result.translatedText}"`,
+      };
+    } catch (error) {
+      return {
+        success: false,
+        message: error.message || "连接失败",
+      };
+    }
+  }
+
+  if (provider === "hunyuan-free") {
+    // 免 Key 混元网页通道直连测试（设置页只给需要 Key 的引擎渲染测试按钮，这里与其他免 Key 引擎一样保留给 API 调用方）
+    try {
+      const result = await hunyuanFreeTranslate("Hello", "en", "zh");
       return {
         success: true,
         message: `连接成功！"Hello" → "${result.translatedText}"`,

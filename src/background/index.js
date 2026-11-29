@@ -186,40 +186,30 @@ async function handleTranslateRequest(request, sender, sendResponse) {
   // 同一发起方的新请求取代旧请求；不同 owner 的控制器互不相干
   const controller = registerController(ownerKey);
 
-  const onProgress = (current, total) => {
+  // 发回发起方：有标签页时只发回发起翻译的那一帧（避免 all_frames 下每个 iframe 都收到），
+  // popup 没有标签页 id，靠 runtime 广播；两种都带请求 id 供接收方过滤
+  const notify = (message) => {
+    const payload = { ...message, requestId: request.requestId };
     if (tabId != null) {
       try {
-        // 只把进度发回发起翻译的那一帧，避免 all_frames 下每个 iframe 都收到
         const frameOptions =
           typeof sender?.frameId === "number" ? { frameId: sender.frameId } : {};
-        chrome.tabs
-          .sendMessage(
-            tabId,
-            {
-              action: "translateProgress",
-              current,
-              total,
-              requestId: request.requestId,
-            },
-            frameOptions
-          )
-          .catch(() => {});
+        chrome.tabs.sendMessage(tabId, payload, frameOptions).catch(() => {});
       } catch (_) {
         /* popup closed */
       }
     }
-    // popup 没有标签页 id，靠这条广播拿分段进度；带上请求 id 供 popup 过滤
     try {
-      chrome.runtime.sendMessage({
-        action: "translateProgress",
-        current,
-        total,
-        requestId: request.requestId,
-      }).catch(() => {});
+      chrome.runtime.sendMessage(payload).catch(() => {});
     } catch (_) {
       /* ignore */
     }
   };
+
+  const onProgress = (current, total) =>
+    notify({ action: "translateProgress", current, total });
+  // 流式引擎（混元）边收边推累计译文，弹窗不用等整条流结束才看到字
+  const onChunk = (text) => notify({ action: "translatePartial", text });
 
   try {
     // 自定义域名的可选权限在设置页保存时申请；Service Worker 没有用户手势，
@@ -232,7 +222,7 @@ async function handleTranslateRequest(request, sender, sendResponse) {
       request.sourceLang || "auto",
       request.targetLang,
       onProgress,
-      { signal: controller.signal, style: general.translationStyle }
+      { signal: controller.signal, style: general.translationStyle, onChunk }
     );
 
     const payload =
@@ -240,18 +230,15 @@ async function handleTranslateRequest(request, sender, sendResponse) {
         ? { translatedText: result, originalText: request.text }
         : result;
 
+    // 历史落库不在关键路径上：先把译文返回给用户，再异步写存储
     if (general.enableHistory !== false) {
-      try {
-        await addTranslationHistory({
-          originalText: payload.originalText || request.text,
-          translatedText: payload.translatedText,
-          from: payload.from || request.sourceLang,
-          to: payload.to || request.targetLang,
-          detectedLanguage: payload.detectedLanguage,
-        });
-      } catch (e) {
-        console.warn("保存历史记录失败:", e);
-      }
+      addTranslationHistory({
+        originalText: payload.originalText || request.text,
+        translatedText: payload.translatedText,
+        from: payload.from || request.sourceLang,
+        to: payload.to || request.targetLang,
+        detectedLanguage: payload.detectedLanguage,
+      }).catch((e) => console.warn("保存历史记录失败:", e));
     }
 
     sendResponse(payload);

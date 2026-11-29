@@ -891,6 +891,7 @@ export default {
         volcengine: chrome.runtime.getURL("icons/huoshanyinqin.png"),
         siliconflow: chrome.runtime.getURL("icons/siliconflow.png"),
         hunyuan: chrome.runtime.getURL("icons/tengxunhunyuan.png"),
+        "hunyuan-free": chrome.runtime.getURL("icons/tengxunhunyuan.png"),
         tongyi: chrome.runtime.getURL("icons/tongyiqianwen.png"),
         deepseek: chrome.runtime.getURL("icons/deepseek.png"),
         youdao: chrome.runtime.getURL("icons/youdao.png"),

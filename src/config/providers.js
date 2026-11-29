@@ -191,6 +191,27 @@ export const PROVIDER_PRESETS = {
     noApiKeyRequired: true,
   },
 
+  'hunyuan-free': {
+    id: 'hunyuan-free',
+    name: '腾讯混元翻译',
+    description: 'provider.desc.hunyuan-free',
+    // 「腾讯混元」是 TokenHub 付费 Key 通道，协议不同，这里是独立的免 Key 引擎
+    url: 'https://translate.hunyuan.tencent.com/api/v1/translate',
+    models: [
+      { id: 'hunyuan-free', name: '腾讯混元翻译', mt: true }
+    ],
+    defaultModel: 'hunyuan-free',
+    apiKeyUrl: '',
+    apiKeyHelp: 'provider.apiKeyHelp.hunyuan-free',
+    pricing: 'provider.pricing.hunyuan-free',
+    features: [
+      'provider.feature.noApiKey',
+      'provider.feature.mtModel',
+      'provider.feature.multiLang'
+    ],
+    noApiKeyRequired: true,
+  },
+
   microsoft: {
     id: 'microsoft',
     name: '微软免费翻译',
@@ -241,6 +262,7 @@ export function getRecommendedProviders() {
     PROVIDER_PRESETS.microsoft,
     PROVIDER_PRESETS.google,
     PROVIDER_PRESETS.transmart,
+    PROVIDER_PRESETS["hunyuan-free"],
     PROVIDER_PRESETS.youdao,
     PROVIDER_PRESETS.glm,
     PROVIDER_PRESETS.volcengine,

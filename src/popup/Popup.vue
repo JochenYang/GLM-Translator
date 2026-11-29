@@ -300,6 +300,7 @@
         spellcheck="false"
         :placeholder="translate('popup.inputPlaceholder')"
         @input="handleInput"
+        @keydown.enter.exact.prevent="onEnterKey"
       ></textarea>
       <!-- 文本模式下页脚叠在输入框底部的留白上：拖拽把手落在面板最角落，字数与提示同行、在把手上方 -->
       <footer class="panel-foot" :class="{ 'panel-foot--float': !pastedImage }">
@@ -375,7 +376,15 @@
             <span v-if="errorDetail" class="mt-0.5 block text-gt-text-2 [overflow-wrap:anywhere]">{{ errorDetail }}</span>
           </span>
           <button
-            v-if="retryAvailable()"
+            v-if="reloadExtensionAvailable"
+            type="button"
+            class="btn btn-secondary btn-xs shrink-0"
+            @click="reloadExtension"
+          >
+            {{ translate("popup.reloadExtension") }}
+          </button>
+          <button
+            v-else-if="retryAvailable()"
             type="button"
             class="btn btn-secondary btn-xs shrink-0"
             @click="retryTranslation"
@@ -473,6 +482,8 @@ export default {
     const translatedText = ref("");
     const status = ref(STATUS.IDLE);
     const errorMessage = ref("");
+    // 消息通道失败的类别（MESSAGING_ERROR_KIND）：后台没起来时给出「重新加载扩展」而不是重试
+    const errorKind = ref(null);
     const cancelled = ref(false);
     const progressCurrent = ref(0);
     const progressTotal = ref(0);
@@ -533,6 +544,7 @@ export default {
       volcengine: chrome.runtime.getURL("icons/huoshanyinqin.png"),
       siliconflow: chrome.runtime.getURL("icons/siliconflow.png"),
       hunyuan: chrome.runtime.getURL("icons/tengxunhunyuan.png"),
+      "hunyuan-free": chrome.runtime.getURL("icons/tengxunhunyuan.png"),
       tongyi: chrome.runtime.getURL("icons/tongyiqianwen.png"),
       deepseek: chrome.runtime.getURL("icons/deepseek.png"),
       youdao: chrome.runtime.getURL("icons/youdao.png"),
@@ -1302,10 +1314,10 @@ export default {
             throw new Error(t("error.contextInvalidated"));
           }
           if (kind === MESSAGING_ERROR_KIND.SCRIPT_LOAD_FAILED) {
-            throw new Error(t("error.workerLoadFailed"));
+            throw Object.assign(new Error(t("error.workerLoadFailed")), { kind });
           }
           if (kind === MESSAGING_ERROR_KIND.WORKER_UNAVAILABLE) {
-            throw new Error(t("error.workerUnavailable"));
+            throw Object.assign(new Error(t("error.workerUnavailable")), { kind });
           }
           if (kind !== MESSAGING_ERROR_KIND.RETRYABLE) throw error;
           if (attempt < maxRetries - 1) {
@@ -1349,7 +1361,32 @@ export default {
     function failCurrent(raw) {
       status.value = STATUS.ERROR;
       errorMessage.value = describeTranslationError(raw);
+      errorKind.value = raw?.kind || null;
+      // 流式收到的半截译文不能留着，错误框下面不该挂着一段没译完的文字
+      translatedText.value = "";
       resetProgress();
+    }
+
+    // 离开错误状态就忘掉失败类别，避免下一次普通失败还显示「重新加载扩展」
+    watch(status, (value) => {
+      if (value !== STATUS.ERROR) errorKind.value = null;
+    });
+
+    // 后台 Service Worker 没注册上监听器（没起来，或重载后被孤立——crbug 1316588）时，
+    // 重试永远不会成功，唯一的恢复手段是重新加载扩展。弹窗是扩展页面，有权限调用
+    // chrome.runtime.reload()；调用后本弹窗会被关闭，重新打开即可。
+    const reloadExtensionAvailable = computed(
+      () =>
+        errorKind.value === MESSAGING_ERROR_KIND.WORKER_UNAVAILABLE ||
+        errorKind.value === MESSAGING_ERROR_KIND.SCRIPT_LOAD_FAILED
+    );
+
+    function reloadExtension() {
+      try {
+        chrome.runtime.reload();
+      } catch (error) {
+        errorMessage.value = describeTranslationError(error);
+      }
     }
 
     // 让所有在途结果失效：序号自增、图片归属 id 作废；有进行中的文本请求时通知后台取消
@@ -1554,6 +1591,11 @@ export default {
           return;
         }
       }
+      // 文本粘贴是一次性动作：不等防抖。paste 事件先于 input 事件，v-model 还没更新，
+      // 推到下一轮事件循环再翻译，那时输入框已是粘贴后的内容；防抖计时器会被 cancel 掉
+      if (event.target === inputTextarea.value) {
+        setTimeout(translateNow, 0);
+      }
     }
 
     function onDrop(event) {
@@ -1579,14 +1621,16 @@ export default {
       cancelled.value = false;
     }
 
-    // 自定义防抖函数 (替代 lodash/debounce)
+    // 自定义防抖函数 (替代 lodash/debounce)；cancel 供「立即翻译」打断等待中的防抖
     function createDebounce(func, wait) {
       let timeout;
-      return function (...args) {
+      const debounced = function (...args) {
         const context = this;
         clearTimeout(timeout);
         timeout = setTimeout(() => func.apply(context, args), wait);
       };
+      debounced.cancel = () => clearTimeout(timeout);
+      return debounced;
     }
 
     // 用户拖过右下角把手后记住那个高度：之后自动增高只增不减，不会把拖开的框又缩回去
@@ -1639,8 +1683,8 @@ export default {
       });
     };
 
-    // 输入防抖后翻译；清空输入时让在途请求失效并清掉结果
-    const handleInput = createDebounce(async () => {
+    // 输入后的翻译动作：非空就翻，清空输入则让在途请求失效并清掉结果
+    const runInputTranslate = async () => {
       if (disposed) return;
       // 确保输入区域高度自适应
       if (debounceResize) {
@@ -1660,7 +1704,22 @@ export default {
       }
 
       await handleTranslate();
-    }, 500);
+    };
+
+    // 打字时防抖 300 ms（每个字母都发请求没有意义）；回车与粘贴是一次性动作，走 translateNow 立即触发
+    const handleInput = createDebounce(runInputTranslate, 300);
+
+    function translateNow() {
+      handleInput.cancel();
+      runInputTranslate();
+    }
+
+    function onEnterKey(event) {
+      // 输入法组字时的回车是确认候选词，不是提交
+      if (event.isComposing || event.keyCode === 229) return;
+      event.preventDefault();
+      translateNow();
+    }
 
     // 复制译文：成功与否都用顶部 toast 反馈，不再改写结果区
     async function copyTranslation() {
@@ -1727,6 +1786,15 @@ export default {
         }
         progressCurrent.value = Number(request.current) || 0;
         progressTotal.value = Number(request.total) || 0;
+        return;
+      }
+      if (request?.action === "translatePartial") {
+        // 流式引擎的半截译文：只接受当前这次文本翻译的，加载态下边收边显示
+        if (status.value !== STATUS.LOADING) return;
+        if (activeTextRequestId == null || request.requestId !== activeTextRequestId) {
+          return;
+        }
+        if (typeof request.text === "string" && request.text) translatedText.value = request.text;
         return;
       }
       if (request?.action === "translateImageChunk") {
@@ -1865,6 +1933,9 @@ export default {
       cancelTranslation,
       retryTranslation,
       retryAvailable,
+      reloadExtension,
+      reloadExtensionAvailable,
+      onEnterKey,
       openSettings,
       inputTextarea,
       resultArea,

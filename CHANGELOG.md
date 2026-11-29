@@ -5,6 +5,45 @@ All notable changes to GLM Translator are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.10.0] - 2026-11-29
+
+### Added
+
+- **Tencent Hunyuan Translation (keyless)**: a new free engine next to TranSmart
+  in Settings, calling the web API behind Tencent's "Hy Translate" Chrome
+  extension (`translate.hunyuan.tencent.com`). It signs in with an anonymous
+  device ID (random per session, never stored), streams the result over SSE,
+  reports the detected source language with confidence, and supports
+  Traditional Chinese (`zh-TW`). No account or API key. Unofficial and may
+  change or rate-limit anytime. The upstream accepts about 5,000 characters per
+  request and streams slowly on long text, so requests are chunked at 2,000
+  characters and the timeout scales with length. In the popup the translation
+  is rendered as it streams (first text after ~0.5 s instead of the full
+  result after ~1 s).
+- Host permission for `https://translate.hunyuan.tencent.com/*`.
+
+### Changed
+
+- The existing "腾讯混元" entry (TokenHub, API key) is unchanged; the free
+  engine is a separate provider so the key/no-key choice stays explicit.
+- **Popup input is more responsive**: Enter translates immediately
+  (Shift+Enter inserts a newline; IME confirmation Enter is ignored), pasting
+  text translates immediately, and typing keeps a debounce reduced from 500 ms
+  to 300 ms. Previously Enter only inserted a newline and restarted the
+  debounce timer.
+- Writing the translation history no longer blocks the response; the result is
+  sent first and the history entry is saved asynchronously.
+- `npm run build` now writes to `dist-next/` and swaps it into `dist/` with two
+  directory renames. Vite's default emptyOutDir left `dist/` empty for ~1.5 s
+  on every build; when Chrome loads the extension from `dist/`, a Service
+  Worker woken in that window fails to start and stays broken until the
+  extension is reloaded (crbug 1316588 / 40805401). The previous build is kept
+  in `dist-old/` until the next build.
+- When the background Service Worker is unavailable (messaging fails with
+  "Receiving end does not exist" or the script failed to load), the popup now
+  offers a "Reload extension" button that calls `chrome.runtime.reload()`
+  instead of a retry that can never succeed.
+
 ## [1.9.0] - 2026-11-27
 
 ### Added

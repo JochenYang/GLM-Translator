@@ -16,6 +16,7 @@ export const KNOWN_PROVIDER_ORIGINS = [
   "https://translate.googleapis.com/*",
   "https://cn.bing.com/*",
   "https://transmart.qq.com/*",
+  "https://translate.hunyuan.tencent.com/*",
   "https://index-translate.bilibili.com/*",
 ];
 

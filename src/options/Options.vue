@@ -697,7 +697,7 @@ export default {
       }));
     },
     privacyItems() {
-      return ["keys", "requests", "history", "microsoft", "bilibili"];
+      return ["keys", "requests", "history", "microsoft", "bilibili", "hunyuan-free"];
     },
     featureItems() {
       void this.currentLanguage;
